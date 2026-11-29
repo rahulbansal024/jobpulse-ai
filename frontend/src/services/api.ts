@@ -1,0 +1,478 @@
+import {
+  ApplicationRecord,
+  CalendarEvent,
+  JobRecord,
+  QuizQuestion,
+  ResourceItem,
+  StudyTask,
+  TopicMastery,
+  UserProfile,
+  NotificationItem,
+} from '../types';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+
+class ApiClient {
+  private token: string | null = localStorage.getItem('jobpulse_token');
+
+  private headers(): HeadersInit {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.token) {
+      h['Authorization'] = `Bearer ${this.token}`;
+    }
+    return h;
+  }
+
+  async ensureDemoAuth(): Promise<boolean> {
+    if (this.token) return true;
+    try {
+      const res = await fetch(`${API_BASE}/auth/demo-login`, { method: 'POST' });
+      if (!res.ok) return false;
+      const data = await res.json();
+      this.token = data.access_token;
+      if (this.token) localStorage.setItem('jobpulse_token', this.token);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async checkHealth(): Promise<boolean> {
+    try {
+      const root = API_BASE.replace(/\/api\/v1$/, '');
+      const res = await fetch(`${root}/health`);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async fetchProfile(): Promise<UserProfile | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/profile`, { headers: this.headers() });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async updateProfile(profile: UserProfile): Promise<UserProfile | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/profile`, {
+      method: 'PUT',
+      headers: this.headers(),
+      body: JSON.stringify(profile),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async fetchJobs(): Promise<JobRecord[] | null> {
+    try {
+      const res = await fetch(`${API_BASE}/jobs`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchApplications(): Promise<ApplicationRecord[] | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/applications`, { headers: this.headers() });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async createApplication(app: Omit<ApplicationRecord, 'id'>): Promise<ApplicationRecord | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/applications`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(app),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async updateApplicationStatus(id: string, status: string): Promise<boolean> {
+    if (!(await this.ensureDemoAuth())) return false;
+    const res = await fetch(`${API_BASE}/applications/${id}`, {
+      method: 'PATCH',
+      headers: this.headers(),
+      body: JSON.stringify({ status }),
+    });
+    return res.ok;
+  }
+
+  async fetchCalendarEvents(): Promise<CalendarEvent[] | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/calendar/events`, { headers: this.headers() });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async createCalendarEvent(ev: Omit<CalendarEvent, 'id'>): Promise<CalendarEvent | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/calendar/events`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(ev),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async runDiscovery(query: string): Promise<{
+    total_inserted: number;
+    total_merged: number;
+    sources: { source: string; status: string; fetched: number; inserted: number; merged: number; message: string }[];
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/discovery/run`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ query, limit_per_source: 8 }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async ingestOfficialUrl(url: string): Promise<JobRecord | { error: string }> {
+    if (!(await this.ensureDemoAuth())) {
+      return { error: 'Backend API unavailable. Start FastAPI on port 8000.' };
+    }
+    const res = await fetch(`${API_BASE}/jobs/ingest-url`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { error: data.detail || 'Failed to import URL.' };
+    }
+    return data as JobRecord;
+  }
+
+  async semanticAnalyzeJob(jobId: string): Promise<{
+    provider: string;
+    model: string;
+    provenance: string;
+    summary: string;
+    mandatory_skills?: string[];
+    preferred_skills?: string[];
+    soft_skills?: string[];
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/jobs/${jobId}/semantic-analyze`, {
+        method: 'POST',
+        headers: this.headers(),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async analyzeGovPdf(payload: { file?: File; pdfUrl?: string }): Promise<
+    | {
+        id: string;
+        filename: string;
+        ocrStatus: string;
+        pageCount: number;
+        extractedOfficial: Record<string, string>;
+        pageCitations: Record<string, string>;
+        unverifiedFields: string[];
+        aiSummary: string;
+        aiInferredGuidance: string[];
+      }
+    | { error: string }
+  > {
+    if (!(await this.ensureDemoAuth())) {
+      return { error: 'Backend API unavailable. Start FastAPI on port 8000.' };
+    }
+    const form = new FormData();
+    if (payload.file) form.append('file', payload.file);
+    if (payload.pdfUrl) form.append('pdf_url', payload.pdfUrl);
+
+    const headers: Record<string, string> = {};
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+
+    const res = await fetch(`${API_BASE}/gov-notifications/analyze-pdf`, {
+      method: 'POST',
+      headers,
+      body: form,
+    });
+    const data = await res.json();
+    if (!res.ok) return { error: data.detail || 'Failed to analyze PDF.' };
+    return data;
+  }
+
+  async askGovDocument(
+    docId: string,
+    question: string
+  ): Promise<{ answer: string; citations: string[] } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/gov-notifications/documents/${docId}/ask`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ question }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async fetchResources(): Promise<ResourceItem[] | null> {
+    try {
+      const res = await fetch(`${API_BASE}/resources`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchStudyTasks(): Promise<StudyTask[] | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/study-tasks`, { headers: this.headers() });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async createStudyTask(task: Omit<StudyTask, 'id' | 'completed'>): Promise<StudyTask | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/study-tasks`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(task),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async toggleStudyTask(id: string, completed: boolean): Promise<boolean> {
+    if (!(await this.ensureDemoAuth())) return false;
+    const res = await fetch(`${API_BASE}/study-tasks/${id}`, {
+      method: 'PATCH',
+      headers: this.headers(),
+      body: JSON.stringify({ completed }),
+    });
+    return res.ok;
+  }
+
+  async generateStudyPlan(jobId: string, dailyHours?: number): Promise<{ planId: string; tasksCreated: number } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/study-plans/generate`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ jobId, dailyHours }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async fetchQuizQuestions(): Promise<QuizQuestion[] | null> {
+    try {
+      const res = await fetch(`${API_BASE}/quizzes/questions`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async submitQuiz(answers: Record<string, number>, title = 'Practice Set'): Promise<boolean> {
+    if (!(await this.ensureDemoAuth())) return false;
+    const res = await fetch(`${API_BASE}/quizzes/submit`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ title, answers }),
+    });
+    return res.ok;
+  }
+
+  async fetchTopicMastery(): Promise<TopicMastery[] | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/progress/mastery`, { headers: this.headers() });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async sendMentorChat(mode: string, language: string, message: string): Promise<{ reply: string; provider: string } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/mentor/chat`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ mode, language, message }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async sendCopilotChat(query: string, contextJobId?: string): Promise<{
+    cardTitle: string;
+    text: string;
+    bullets: string[];
+    provenanceNote: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/copilot/chat`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ query, contextJobId }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async uploadResumeFile(file: File): Promise<{ id: string; filename: string; parsedText: string } | { error: string }> {
+    if (!(await this.ensureDemoAuth())) {
+      return { error: 'Backend API unavailable.' };
+    }
+    const form = new FormData();
+    form.append('file', file);
+    const headers: Record<string, string> = {};
+    if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+    const res = await fetch(`${API_BASE}/resumes/upload`, {
+      method: 'POST',
+      headers,
+      body: form,
+    });
+    const data = await res.json();
+    if (!res.ok) return { error: data.detail || 'Upload failed.' };
+    return data;
+  }
+
+  async analyzeResumeBackend(payload: { resumeId?: string; resumeText?: string; jobId?: string }): Promise<{
+    resumeId: string;
+    atsScore: number;
+    keywordCoverage: number;
+    missingKeywords: string[];
+    suggestions: string[];
+    tailoredDraftMd: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/resumes/analyze`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async downloadResumeDocx(resumeId: string): Promise<boolean> {
+    if (!(await this.ensureDemoAuth())) return false;
+    const res = await fetch(`${API_BASE}/resumes/${resumeId}/export?format=docx`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'JobPulse_ATS_Resume.docx';
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
+  }
+
+  async generateInterviewPack(jobId: string): Promise<{
+    questions: { category: string; question: string; guidance: string }[];
+    provenance: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/interviews/generate`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ jobId }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async evaluateInterviewAnswer(question: string, answer: string): Promise<{
+    clarityScore: number;
+    strengths: string[];
+    improvements: string[];
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/interviews/feedback`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ question, answer }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async draftCoverLetter(jobId: string): Promise<{ coverLetter: string; reviewReminder: string } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/applications/cover-letter`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ jobId }),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async fetchNotifications(): Promise<NotificationItem[] | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/notifications`, { headers: this.headers() });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.map((n: { id: string; category: NotificationItem['category']; title: string; message: string; targetPage: NotificationItem['targetPage']; isRead: boolean; createdAt: string }) => ({
+      id: n.id,
+      category: n.category,
+      title: n.title,
+      message: n.message,
+      targetPage: n.targetPage,
+      isRead: n.isRead,
+      timestamp: n.createdAt.slice(0, 10),
+    }));
+  }
+
+  async markNotificationRead(id: string): Promise<boolean> {
+    if (!(await this.ensureDemoAuth())) return false;
+    const res = await fetch(`${API_BASE}/notifications/${id}/read`, {
+      method: 'PATCH',
+      headers: this.headers(),
+    });
+    return res.ok;
+  }
+
+  async previewDigest(frequency: 'daily' | 'weekly' = 'daily'): Promise<{
+    summary: string;
+    newAlertsGenerated: number;
+    emailStatus: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    const res = await fetch(`${API_BASE}/notifications/digest/preview?frequency=${frequency}`, {
+      method: 'POST',
+      headers: this.headers(),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  }
+
+  async createSavedSearch(name: string, filters: Record<string, unknown>): Promise<boolean> {
+    if (!(await this.ensureDemoAuth())) return false;
+    const res = await fetch(`${API_BASE}/saved-searches`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ name, filters, alertFrequency: 'daily' }),
+    });
+    return res.ok;
+  }
+}
+
+export const apiClient = new ApiClient();

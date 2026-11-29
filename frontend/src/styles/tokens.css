@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --jp-bg-app: #f4f6f9;
+  --jp-bg-surface: #ffffff;
+  --jp-bg-subtle: #f8fafc;
+  --jp-border: #e5e7eb;
+  --jp-border-strong: #cbd5e1;
+  --jp-text-primary: #0f172a;
+  --jp-text-secondary: #475569;
+  --jp-text-muted: #64748b;
+  --jp-accent: #0066ff;
+  --jp-accent-hover: #0052cc;
+  --jp-copilot-gradient: linear-gradient(
+    180deg,
+    #eef2ff 0%,
+    #f3edfe 36%,
+    #fdf0f4 72%,
+    #fff4ec 100%
+  );
+}
+
+.dark {
+  --jp-bg-app: #090d16;
+  --jp-bg-surface: #0f172a;
+  --jp-bg-subtle: #162033;
+  --jp-border: #1e293b;
+  --jp-border-strong: #334155;
+  --jp-text-primary: #f8fafc;
+  --jp-text-secondary: #cbd5e1;
+  --jp-text-muted: #94a3b8;
+  --jp-accent: #3b82f6;
+  --jp-accent-hover: #2563eb;
+  --jp-copilot-gradient: linear-gradient(
+    180deg,
+    #161b33 0%,
+    #1b1930 45%,
+    #231926 100%
+  );
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--jp-bg-app);
+  color: var(--jp-text-primary);
+}
+
+.copilot-gradient {
+  background: var(--jp-copilot-gradient);
+}
+
+/* Subtle custom scrollbars matching crisp SaaS aesthetic */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}

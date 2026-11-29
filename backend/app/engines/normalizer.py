@@ -1,0 +1,236 @@
+import hashlib
+import re
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+ROLE_EXPANSION_MAP: Dict[str, List[str]] = {
+    "data analyst": [
+        "junior data analyst",
+        "associate data analyst",
+        "reporting analyst",
+        "business intelligence analyst",
+        "bi analyst",
+        "mis analyst",
+        "mis executive",
+        "operations analyst",
+        "analytics associate",
+    ],
+    "ai": [
+        "ai intern",
+        "ml intern",
+        "junior ml engineer",
+        "data science intern",
+        "associate data scientist",
+        "ai developer",
+        "applied ai engineer",
+    ],
+    "software": [
+        "python developer",
+        "java developer",
+        "backend developer",
+        "junior software engineer",
+        "full stack developer",
+        "mern developer",
+        "application developer",
+    ],
+    "cloud": [
+        "cloud support",
+        "aws intern",
+        "cloud operations",
+        "junior cloud engineer",
+        "devops intern",
+        "infrastructure support",
+    ],
+    "government": [
+        "it officer",
+        "technical assistant",
+        "programmer",
+        "scientific assistant",
+        "computer operator",
+        "system administrator",
+        "assistant programmer",
+        "scientist-b",
+    ],
+}
+
+KNOWN_SKILLS = [
+    "Python", "SQL", "Pandas", "NumPy", "Power BI", "Tableau", "Excel",
+    "Machine Learning", "Scikit-learn", "PyTorch", "TensorFlow", "FastAPI",
+    "Django", "Flask", "React", "TypeScript", "JavaScript", "Java", "C++",
+    "PostgreSQL", "MySQL", "MongoDB", "Docker", "Kubernetes", "AWS", "Azure",
+    "Linux", "Git", "DBMS", "Computer Networks", "Operating Systems",
+    "Data Structures", "Algorithms", "Cyber Security", "Ansible", "OpenShift",
+]
+
+
+def normalize_whitespace(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def normalize_title(title: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9\s/+.-]", " ", (title or "").lower())
+    return normalize_whitespace(cleaned)
+
+
+def parse_iso_date(raw: Optional[str]) -> str:
+    """Parse common ISO / RFC-2822 / Indian date strings into YYYY-MM-DD, or empty string if unparseable."""
+    if not raw:
+        return ""
+    val = raw.strip()
+    # Try ISO prefix first
+    iso_match = re.match(r"^(\d{4}-\d{2}-\d{2})", val)
+    if iso_match:
+        return iso_match.group(1)
+
+    for fmt in ("%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%b %d, %Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(val, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+
+    try:
+        dt = parsedate_to_datetime(val)
+        return dt.strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return ""
+
+
+def extract_skills_from_text(text: str, extra_tags: Optional[List[str]] = None) -> List[str]:
+    """Extract only skills explicitly present in description/tags without inventing anything."""
+    found: List[str] = []
+    seen = set()
+    hay = f" {text or ''} ".lower()
+
+    for tag in extra_tags or []:
+        t = normalize_whitespace(tag)
+        if t and t.lower() not in seen and len(t) <= 40:
+            seen.add(t.lower())
+            found.append(t)
+
+    for skill in KNOWN_SKILLS:
+        pattern = r"(?<![a-z0-9])" + re.escape(skill.lower()) + r"(?![a-z0-9])"
+        if re.search(pattern, hay) and skill.lower() not in seen:
+            seen.add(skill.lower())
+            found.append(skill)
+
+    return found[:12]
+
+
+def infer_work_mode(text: str, location: str) -> str:
+    combined = f"{text} {location}".lower()
+    if "remote" in combined or "work from home" in combined or "wfh" in combined:
+        return "Remote"
+    if "hybrid" in combined:
+        return "Hybrid"
+    return "Onsite"
+
+
+def infer_employment_type(title: str, raw_type: str = "") -> str:
+    combined = f"{title} {raw_type}".lower()
+    if "intern" in combined:
+        return "Internship"
+    if "apprentice" in combined:
+        return "Apprenticeship"
+    if "trainee" in combined:
+        return "Graduate Trainee"
+    if "contract" in combined or "freelance" in combined:
+        return "Contract"
+    if "part-time" in combined or "part time" in combined:
+        return "Part-time"
+    return "Full-time"
+
+
+def infer_fresher_eligible(title: str, description: str) -> Tuple[bool, float, float]:
+    hay = f"{title} {description}".lower()
+    senior_match = re.search(r"(\d+)\s*\+?\s*(?:to|-)?\s*(\d+)?\s*years?\s+(?:of\s+)?experience", hay)
+    if senior_match:
+        min_exp = float(senior_match.group(1))
+        max_exp = float(senior_match.group(2) or min_exp + 2)
+        return (min_exp <= 1.0, min_exp, max_exp)
+    if any(k in hay for k in ["senior", "lead ", "principal", "staff ", "architect", "manager"]):
+        return (False, 3.0, 6.0)
+    return (True, 0.0, 1.0)
+
+
+def compute_dedup_hash(title: str, company: str, city: str) -> str:
+    key = f"{normalize_title(title)}|{normalize_whitespace(company).lower()}|{normalize_whitespace(city).lower()}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
+
+def expand_search_keywords(query: str) -> List[str]:
+    """Expand a user query into related job titles per Section 6."""
+    q = normalize_whitespace(query).lower()
+    terms = [q] if q else []
+    for anchor, expansions in ROLE_EXPANSION_MAP.items():
+        if anchor in q or any(e in q for e in expansions):
+            terms.extend(expansions)
+    # Deduplicate preserving order
+    return list(dict.fromkeys(terms))
+
+
+def normalize_raw_job(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize heterogeneous source payloads into a standardized Job record dict."""
+    title = normalize_whitespace(raw.get("title") or "Untitled Role")
+    company = normalize_whitespace(raw.get("company") or raw.get("organization") or "Unspecified Organization")
+    organization = normalize_whitespace(raw.get("organization") or company)
+    description = normalize_whitespace(raw.get("description") or "")
+    city = normalize_whitespace(raw.get("city") or raw.get("location") or "India")
+    state = normalize_whitespace(raw.get("state") or ("Pan-India" if "india" in city.lower() or "remote" in city.lower() else ""))
+    country = normalize_whitespace(raw.get("country") or "India")
+
+    work_mode = raw.get("work_mode") or infer_work_mode(description, city)
+    employment_type = raw.get("employment_type") or infer_employment_type(title, raw.get("raw_type", ""))
+    fresher_ok, exp_min, exp_max = infer_fresher_eligible(title, description)
+
+    if raw.get("fresher_eligible") is not None:
+        fresher_ok = bool(raw["fresher_eligible"])
+    if raw.get("exp_min_years") is not None:
+        exp_min = float(raw["exp_min_years"])
+
+    skills = extract_skills_from_text(
+        f"{title} {description}",
+        raw.get("tags") or raw.get("required_skills") or [],
+    )
+
+    salary_label = normalize_whitespace(raw.get("salary_label") or "") or "Not Disclosed"
+    posted_date = parse_iso_date(raw.get("posted_date")) or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    deadline_date = parse_iso_date(raw.get("deadline_date")) or None
+
+    return {
+        "external_id": str(raw.get("external_id") or "")[:150] or None,
+        "dedup_hash": compute_dedup_hash(title, company, city),
+        "title": title[:255],
+        "normalized_title": normalize_title(title)[:255],
+        "company": company[:200],
+        "organization": organization[:255],
+        "logo_text": (re.sub(r"[^A-Za-z0-9]", "", company)[:2] or "JP").upper(),
+        "logo_bg": raw.get("logo_bg") or ("bg-emerald-600" if raw.get("sector") in ("Government", "Banking", "PSU") else "bg-blue-600"),
+        "sector": raw.get("sector") or "Private",
+        "category": raw.get("category") or "Tech & Analytics",
+        "employment_type": employment_type,
+        "work_mode": work_mode,
+        "city": city[:120],
+        "state": state[:120] or "Pan-India",
+        "country": country[:80],
+        "salary_min_lpa": raw.get("salary_min_lpa"),
+        "salary_max_lpa": raw.get("salary_max_lpa"),
+        "salary_label": salary_label[:120],
+        "exp_min_years": exp_min,
+        "exp_max_years": exp_max,
+        "fresher_eligible": fresher_ok,
+        "degree_requirements": raw.get("degree_requirements") or ["Graduate / Relevant Degree"],
+        "required_skills": skills,
+        "preferred_skills": raw.get("preferred_skills") or [],
+        "description": description[:4000],
+        "responsibilities": raw.get("responsibilities") or [],
+        "source_name": raw.get("source_name") or "Authorized Feed",
+        "source_url": raw.get("source_url") or "",
+        "official_apply_url": raw.get("official_apply_url") or raw.get("source_url") or "",
+        "official_notification_url": raw.get("official_notification_url"),
+        "posted_date": posted_date,
+        "deadline_date": deadline_date,
+        "exam_date": parse_iso_date(raw.get("exam_date")) or None,
+        "provenance": raw.get("provenance") or "AI-Extracted",
+        "verification_timestamp": raw.get("verification_timestamp") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+    }

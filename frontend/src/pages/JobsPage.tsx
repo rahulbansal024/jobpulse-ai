@@ -1,0 +1,450 @@
+import React, { useMemo, useState } from 'react';
+import {
+  BookmarkPlus,
+  Filter,
+  Globe,
+  Link2,
+  MapPin,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { JobRecord, SectorType, UserProfile, WorkMode } from '../types';
+import { computeJobMatch, evaluateEligibility } from '../utils/matching';
+import { JobCard } from '../components/jobs/JobCard';
+import { apiClient } from '../services/api';
+
+interface JobsPageProps {
+  jobs: JobRecord[];
+  profile: UserProfile;
+  savedJobIds: string[];
+  selectedJob: JobRecord | null;
+  apiConnected: boolean;
+  onJobsUpdated: () => Promise<void>;
+  onToggleSave: (jobId: string) => void;
+  onSelectJob: (job: JobRecord) => void;
+  onOpenJobDetail: (job: JobRecord) => void;
+  onAskCopilot: (job: JobRecord) => void;
+}
+
+export const JobsPage: React.FC<JobsPageProps> = ({
+  jobs,
+  profile,
+  savedJobIds,
+  selectedJob,
+  apiConnected,
+  onJobsUpdated,
+  onToggleSave,
+  onSelectJob,
+  onOpenJobDetail,
+  onAskCopilot,
+}) => {
+  const [search, setSearch] = useState('');
+  const [locationFilter, setLocationFilter] = useState('');
+  const [sectorFilter, setSectorFilter] = useState<'All' | SectorType>('All');
+  const [workModeFilter, setWorkModeFilter] = useState<'All' | WorkMode>('All');
+  const [fresherOnly, setFresherOnly] = useState(false);
+  const [internshipOnly, setInternshipOnly] = useState(false);
+  const [hideRiskAlerts, setHideRiskAlerts] = useState(false);
+  const [hideSampleData, setHideSampleData] = useState(false);
+  const [minMatch, setMinMatch] = useState(0);
+  const [sortBy, setSortBy] = useState<'match' | 'latest' | 'deadline' | 'salary'>('match');
+  const [showFilters, setShowFilters] = useState(false);
+  const [savedSearchMsg, setSavedSearchMsg] = useState<string | null>(null);
+  const [showDiscovery, setShowDiscovery] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [importUrl, setImportUrl] = useState('');
+  const [discoveryReport, setDiscoveryReport] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const loc = locationFilter.trim().toLowerCase();
+
+    return jobs
+      .map((job) => ({
+        job,
+        match: computeJobMatch(job, profile),
+        eligibility: evaluateEligibility(job, profile),
+      }))
+      .filter(({ job, match }) => {
+        if (
+          hideSampleData &&
+          (job.provenance === 'Sample Data' ||
+            job.id.startsWith('job-') ||
+            job.source.toLowerCase().includes('sample'))
+        ) {
+          return false;
+        }
+        if (hideRiskAlerts && job.trustRiskLevel === 'High Risk') return false;
+        if (sectorFilter !== 'All' && job.sector !== sectorFilter) return false;
+        if (workModeFilter !== 'All' && job.workMode !== workModeFilter) return false;
+        if (fresherOnly && !job.fresherEligible) return false;
+        if (internshipOnly && job.employmentType !== 'Internship') return false;
+        if (match.overallScore < minMatch) return false;
+        if (
+          loc &&
+          !`${job.city} ${job.state} ${job.workMode}`.toLowerCase().includes(loc)
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = `${job.title} ${job.company} ${job.category} ${job.requiredSkills.join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'match') return b.match.overallScore - a.match.overallScore;
+        if (sortBy === 'latest') return b.job.postedDate.localeCompare(a.job.postedDate);
+        if (sortBy === 'deadline') {
+          return (a.job.deadlineDate ?? '9999').localeCompare(b.job.deadlineDate ?? '9999');
+        }
+        return (b.job.salaryMaxLpa ?? 0) - (a.job.salaryMaxLpa ?? 0);
+      });
+  }, [
+    jobs,
+    profile,
+    search,
+    locationFilter,
+    sectorFilter,
+    workModeFilter,
+    fresherOnly,
+    internshipOnly,
+    hideRiskAlerts,
+    hideSampleData,
+    minMatch,
+    sortBy,
+  ]);
+
+  const handleSaveSearch = async () => {
+    const label = search.trim() || 'All matching roles';
+    const ok = apiConnected
+      ? await apiClient.createSavedSearch(label, {
+          search,
+          locationFilter,
+          sectorFilter,
+          workModeFilter,
+          fresherOnly,
+          internshipOnly,
+          minMatch,
+        })
+      : false;
+    setSavedSearchMsg(
+      ok
+        ? `Search "${label}" saved to backend database.`
+        : `Search preference saved locally (${label}, min match ${minMatch}%).`
+    );
+    setTimeout(() => setSavedSearchMsg(null), 3500);
+  };
+
+  const handleRunDiscovery = async () => {
+    if (!apiConnected) {
+      setDiscoveryReport('Start the FastAPI backend on port 8000 to run live compliant source discovery.');
+      return;
+    }
+    setIsScanning(true);
+    setDiscoveryReport(null);
+    const res = await apiClient.runDiscovery(search || 'data analyst');
+    setIsScanning(false);
+    if (!res) {
+      setDiscoveryReport('Discovery request failed. Check backend logs.');
+      return;
+    }
+    await onJobsUpdated();
+    const summary = res.sources
+      .map((s) => `${s.source}: ${s.status} (${s.inserted} new, ${s.merged} merged)`)
+      .join(' | ');
+    setDiscoveryReport(summary);
+  };
+
+  const handleImportUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importUrl.trim()) return;
+    setIsScanning(true);
+    const res = await apiClient.ingestOfficialUrl(importUrl.trim());
+    setIsScanning(false);
+    if ('error' in res) {
+      setDiscoveryReport(res.error);
+      return;
+    }
+    setImportUrl('');
+    await onJobsUpdated();
+    setDiscoveryReport(`Imported "${res.title}" (${res.trustRiskLevel}) from official URL.`);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Top Search Header Bar matching hire.io Jobs header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <h1 className="text-lg font-bold text-slate-900 dark:text-white">Jobs</h1>
+          <button
+            type="button"
+            onClick={() => setShowDiscovery((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <Globe className="h-3 w-3 text-brand-600" />
+            Discover / Import URL
+          </button>
+        </div>
+
+        <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
+          <div className="flex min-w-[200px] flex-1 max-w-xs items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 shadow-card dark:border-slate-700 dark:bg-slate-900">
+            <Search className="h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search title, skill, org..."
+              className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+            />
+          </div>
+
+          <div className="flex w-36 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-card dark:border-slate-700 dark:bg-slate-900">
+            <MapPin className="h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value)}
+              placeholder="Location"
+              className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            className={`rounded-lg border p-2 text-xs transition-colors ${
+              showFilters
+                ? 'border-brand-600 bg-blue-50 text-brand-600 dark:bg-blue-950/60 dark:text-blue-400'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+            title="Toggle advanced filters"
+          >
+            <Filter className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveSearch}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-brand-700"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5" />
+            Save Search
+          </button>
+        </div>
+      </div>
+
+      {savedSearchMsg && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+          {savedSearchMsg}
+        </div>
+      )}
+
+      {showDiscovery && (
+        <div className="space-y-2.5 rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 dark:border-blue-900/50 dark:bg-blue-950/20">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                Compliant Source Discovery & Official URL Importer
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Queries Remotive, Arbeitnow, Adzuna (if configured), and official Gov RSS feeds—respecting robots/ToS.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={handleRunDiscovery}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+              {isScanning ? 'Scanning...' : 'Run Discovery'}
+            </button>
+          </div>
+          <form onSubmit={handleImportUrl} className="flex flex-wrap gap-2">
+            <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 dark:border-slate-700 dark:bg-slate-900">
+              <Link2 className="h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="url"
+                value={importUrl}
+                onChange={(e) => setImportUrl(e.target.value)}
+                placeholder="Paste official company career or notification URL..."
+                className="w-full bg-transparent text-xs focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isScanning}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              Import URL
+            </button>
+          </form>
+          {discoveryReport && (
+            <p className="rounded-lg bg-white px-3 py-2 text-[11px] text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+              {discoveryReport}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Expandable Filter Panel */}
+      {showFilters && (
+        <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-900">
+          <div>
+            <label className="block text-[11px] font-medium text-slate-500">Sector</label>
+            <select
+              value={sectorFilter}
+              onChange={(e) => setSectorFilter(e.target.value as 'All' | SectorType)}
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+            >
+              <option value="All">All Sectors</option>
+              <option value="Private">Private</option>
+              <option value="Government">Government</option>
+              <option value="Banking">Banking</option>
+              <option value="PSU">PSU</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-slate-500">Work Mode</label>
+            <select
+              value={workModeFilter}
+              onChange={(e) => setWorkModeFilter(e.target.value as 'All' | WorkMode)}
+              className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+            >
+              <option value="All">Any Mode</option>
+              <option value="Remote">Remote</option>
+              <option value="Hybrid">Hybrid</option>
+              <option value="Onsite">Onsite</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-slate-500">
+              Min Match Score: {minMatch}%
+            </label>
+            <input
+              type="range"
+              min={0}
+              max={90}
+              step={5}
+              value={minMatch}
+              onChange={(e) => setMinMatch(Number(e.target.value))}
+              className="mt-2 w-full accent-brand-600"
+            />
+          </div>
+
+          <div className="flex flex-col justify-center gap-1.5 text-xs text-slate-700 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={fresherOnly}
+                onChange={(e) => setFresherOnly(e.target.checked)}
+                className="rounded border-slate-300 text-brand-600"
+              />
+              Fresher Eligible Only
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={internshipOnly}
+                onChange={(e) => setInternshipOnly(e.target.checked)}
+                className="rounded border-slate-300 text-brand-600"
+              />
+              Internships Only
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={hideRiskAlerts}
+                onChange={(e) => setHideRiskAlerts(e.target.checked)}
+                className="rounded border-slate-300 text-brand-600"
+              />
+              Hide High-Risk Alerts
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={hideSampleData}
+                onChange={(e) => setHideSampleData(e.target.checked)}
+                className="rounded border-slate-300 text-brand-600"
+              />
+              Live Discovered Only (Hide Sample)
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* Sort & Result Count Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Showing <strong>{filtered.length}</strong> opportunities
+          </span>
+          <button
+            type="button"
+            onClick={() => setHideSampleData((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+              hideSampleData
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                hideSampleData ? 'bg-emerald-500' : 'bg-slate-400'
+              }`}
+            />
+            {hideSampleData ? 'Live Jobs Only' : 'Hide Sample Data'}
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <option value="match">Sort: Best Match</option>
+            <option value="latest">Sort: Latest Posted</option>
+            <option value="deadline">Sort: Deadline Soon</option>
+            <option value="salary">Sort: Salary High–Low</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Job Cards List */}
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            No matching opportunities found
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Try clearing one of your filters or lowering the minimum match score.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map(({ job, match, eligibility }) => (
+            <JobCard
+              key={job.id}
+              job={job}
+              match={match}
+              eligibilityStatus={eligibility.status}
+              isSaved={savedJobIds.includes(job.id)}
+              isSelected={selectedJob?.id === job.id}
+              onToggleSave={onToggleSave}
+              onSelect={(j) => onOpenJobDetail(j)}
+              onAskCopilot={(j) => {
+                onSelectJob(j);
+                onAskCopilot(j);
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

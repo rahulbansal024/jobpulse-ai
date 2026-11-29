@@ -1,0 +1,128 @@
+import os
+import tempfile
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db.base import Base
+from app.db.seed import seed_initial_data
+from app.db.session import get_db
+from app.main import create_app
+
+
+@pytest.fixture()
+def client():
+    db_fd, db_path = tempfile.mkstemp(suffix=".db")
+    os.close(db_fd)
+    engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_initial_data(db)
+
+    app = create_app()
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as tc:
+        yield tc
+
+    engine.dispose()
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+
+def test_mentor_and_grounded_copilot(client: TestClient):
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+
+    mentor = client.post(
+        "/api/v1/mentor/chat",
+        json={"mode": "Learn", "language": "Hinglish", "message": "Normalization BCNF"},
+        headers=headers,
+    )
+    assert mentor.status_code == 200
+    assert mentor.json()["provenance"] == "AI Practice"
+    assert "BCNF" in mentor.json()["reply"]
+
+    copilot = client.post(
+        "/api/v1/copilot/chat",
+        json={"query": "Find Data Analyst jobs"},
+        headers=headers,
+    )
+    assert copilot.status_code == 200
+    assert "Data Analyst" in " ".join(copilot.json()["bullets"])
+
+    # Unknown role must not fabricate fake jobs
+    empty_copilot = client.post(
+        "/api/v1/copilot/chat",
+        json={"query": "Astronaut underwater welding"},
+        headers=headers,
+    )
+    assert empty_copilot.status_code == 200
+    assert "do not invent" in empty_copilot.json()["text"].lower()
+
+
+def test_resume_analyze_docx_export_and_interview(client: TestClient):
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+    jobs = client.get("/api/v1/jobs").json()
+
+    # Upload txt resume
+    up = client.post(
+        "/api/v1/resumes/upload",
+        files={"file": ("resume.txt", b"Rahul Bansal\nEducation: MCA AI & DS\nSkills: Python, SQL, Pandas", "text/plain")},
+        headers=headers,
+    )
+    assert up.status_code == 200
+    resume_id = up.json()["id"]
+
+    ana = client.post(
+        "/api/v1/resumes/analyze",
+        json={"resumeId": resume_id, "jobId": jobs[0]["id"]},
+        headers=headers,
+    )
+    assert ana.status_code == 200
+    assert ana.json()["atsScore"] >= 40
+    assert "Rahul Bansal" in ana.json()["tailoredDraftMd"]
+
+    # Export DOCX binary (ZIP/PK header)
+    exp = client.get(f"/api/v1/resumes/{resume_id}/export?format=docx", headers=headers)
+    assert exp.status_code == 200
+    assert exp.content[:2] == b"PK"
+
+    # Interview pack + feedback + cover letter
+    iv = client.post(
+        "/api/v1/interviews/generate",
+        json={"jobId": jobs[0]["id"]},
+        headers=headers,
+    )
+    assert iv.status_code == 200
+    assert len(iv.json()["questions"]) >= 3
+
+    fb = client.post(
+        "/api/v1/interviews/feedback",
+        json={
+            "question": iv.json()["questions"][0]["question"],
+            "answer": "I used Python and SQL window functions to clean order rows and verified counts before building KPI charts.",
+        },
+        headers=headers,
+    )
+    assert fb.status_code == 200
+    assert fb.json()["clarityScore"] >= 60
+
+    cl = client.post(
+        "/api/v1/applications/cover-letter",
+        json={"jobId": jobs[0]["id"]},
+        headers=headers,
+    )
+    assert cl.status_code == 200
+    assert "never auto-submits" in cl.json()["reviewReminder"].lower()

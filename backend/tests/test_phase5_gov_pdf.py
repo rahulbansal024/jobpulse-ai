@@ -1,0 +1,125 @@
+import os
+import tempfile
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db.base import Base
+from app.db.seed import seed_initial_data
+from app.db.session import get_db
+from app.main import create_app
+
+
+def _build_minimal_pdf(text_lines: list[str]) -> bytes:
+    """Construct a valid single-page PDF with embedded text stream for testing pypdf extraction."""
+    stream_cmds = ["BT", "/F1 12 Tf", "50 750 Td"]
+    for idx, line in enumerate(text_lines):
+        escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        if idx > 0:
+            stream_cmds.append("0 -18 Td")
+        stream_cmds.append(f"({escaped}) Tj")
+    stream_cmds.append("ET")
+    stream_bytes = "\n".join(stream_cmds).encode("latin-1")
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+        f"4 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("latin-1")
+        + stream_bytes
+        + b"\nendstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(pdf))
+        pdf.extend(obj)
+
+    xref_pos = len(pdf)
+    pdf.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("latin-1"))
+    for off in offsets[1:]:
+        pdf.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+    pdf.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1")
+    )
+    return bytes(pdf)
+
+
+@pytest.fixture()
+def client():
+    db_fd, db_path = tempfile.mkstemp(suffix=".db")
+    os.close(db_fd)
+    engine = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_initial_data(db)
+
+    app = create_app()
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as tc:
+        yield tc
+
+    engine.dispose()
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
+
+def test_gov_pdf_upload_extraction_and_qa(client: TestClient):
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+
+    pdf_bytes = _build_minimal_pdf(
+        [
+            "Organization: National Informatics Centre (NIC)",
+            "Recruitment for: Scientist-B Technical Cadre 2026",
+            "Post Name: Scientist-B (IT)",
+            "Total Vacancies: 71 posts",
+            "Essential Qualification: MCA or B.Tech in Computer Science with 60% marks",
+            "Age Limit: 21 to 30 years",
+            "Last Date: 28-12-2026",
+            "Application Fee: Rs 800 for General/OBC",
+        ]
+    )
+
+    upload = client.post(
+        "/api/v1/gov-notifications/analyze-pdf",
+        files={"file": ("nic_scientist_b.pdf", pdf_bytes, "application/pdf")},
+        headers=headers,
+    )
+    assert upload.status_code == 200
+    data = upload.json()
+    assert data["pageCount"] == 1
+    assert "National Informatics Centre" in data["extractedOfficial"]["organization"]
+    assert data["pageCitations"]["organization"] == "Page 1"
+    assert "71" in data["extractedOfficial"]["vacancy_count"]
+    assert "syllabus" in data["unverifiedFields"]
+
+    # Ask grounded question
+    ask = client.post(
+        f"/api/v1/gov-notifications/documents/{data['id']}/ask",
+        json={"question": "What is the age limit and vacancy count?"},
+        headers=headers,
+    )
+    assert ask.status_code == 200
+    assert "Page 1" in ask.json()["answer"]
+
+    # Invalid file signature rejected
+    bad = client.post(
+        "/api/v1/gov-notifications/analyze-pdf",
+        files={"file": ("fake.pdf", b"not-a-pdf", "application/pdf")},
+        headers=headers,
+    )
+    assert bad.status_code == 400
