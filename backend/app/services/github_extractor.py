@@ -561,6 +561,7 @@ def _scrape_repo_tree_html(owner: str, repo: str, branch: str, client: httpx.Cli
 def fetch_github_repo_metrics(
     repo_url: str,
     client: Optional[httpx.Client] = None,
+    prefetched_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Fetch verified GitHub repository purpose, tech stack, and exact dataset/code counts.
@@ -595,37 +596,44 @@ def fetch_github_repo_metrics(
     rate_info: Dict[str, Any] = {"rateLimited": False, "remaining": None, "resetAt": None}
 
     try:
-        # 1. Repo Metadata
-        try:
-            meta_resp = http.get(f"{GITHUB_API_BASE}/repos/{owner}/{repo}", headers=headers)
-            rate_info = _extract_rate_limit_headers(meta_resp)
-            if meta_resp.status_code == 404:
-                return {
-                    "repoUrl": norm_url,
-                    "owner": owner,
-                    "repo": repo,
-                    "error": f"GitHub repository '{owner}/{repo}' was not found (or is private).",
-                    "rateLimited": False,
-                    "rateLimitRemaining": rate_info["remaining"],
-                    "rateLimitResetAt": rate_info["resetAt"],
-                    "verifiedFacts": [],
-                    "toolsDetected": [],
-                    "suggestedBullet": "",
-                }
-            if meta_resp.status_code in (403, 429):
+        # 1. Repo Metadata (reuse prefetched profile metadata when available to save an API call)
+        if prefetched_meta is not None:
+            description = str(prefetched_meta.get("description") or "").strip()
+            language = str(prefetched_meta.get("language") or "").strip()
+            stars = int(prefetched_meta.get("stargazers_count") or 0)
+            forks = int(prefetched_meta.get("forks_count") or 0)
+            default_branch = str(prefetched_meta.get("default_branch") or "main").strip()
+        else:
+            try:
+                meta_resp = http.get(f"{GITHUB_API_BASE}/repos/{owner}/{repo}", headers=headers)
+                rate_info = _extract_rate_limit_headers(meta_resp)
+                if meta_resp.status_code == 404:
+                    return {
+                        "repoUrl": norm_url,
+                        "owner": owner,
+                        "repo": repo,
+                        "error": f"GitHub repository '{owner}/{repo}' was not found (or is private).",
+                        "rateLimited": False,
+                        "rateLimitRemaining": rate_info["remaining"],
+                        "rateLimitResetAt": rate_info["resetAt"],
+                        "verifiedFacts": [],
+                        "toolsDetected": [],
+                        "suggestedBullet": "",
+                    }
+                if meta_resp.status_code in (403, 429):
+                    api_rate_limited = True
+                    rate_info["rateLimited"] = True
+                elif meta_resp.status_code == 200:
+                    meta = meta_resp.json()
+                    description = str(meta.get("description") or "").strip()
+                    language = str(meta.get("language") or "").strip()
+                    stars = int(meta.get("stargazers_count") or 0)
+                    forks = int(meta.get("forks_count") or 0)
+                    default_branch = str(meta.get("default_branch") or "main").strip()
+                else:
+                    api_rate_limited = True
+            except (httpx.HTTPError, ValueError):
                 api_rate_limited = True
-                rate_info["rateLimited"] = True
-            elif meta_resp.status_code == 200:
-                meta = meta_resp.json()
-                description = str(meta.get("description") or "").strip()
-                language = str(meta.get("language") or "").strip()
-                stars = int(meta.get("stargazers_count") or 0)
-                forks = int(meta.get("forks_count") or 0)
-                default_branch = str(meta.get("default_branch") or "main").strip()
-            else:
-                api_rate_limited = True
-        except (httpx.HTTPError, ValueError):
-            api_rate_limited = True
 
         # 2. README.md
         readme_text = ""
@@ -877,3 +885,273 @@ def extract_multiple_github_repos(
             "limitTier": "5,000 req/hr (GITHUB_TOKEN)" if (settings.github_token or "").strip() else "60 req/hr (Unauthenticated)",
         },
     }
+
+
+_PROFILE_STOPWORDS = {
+    "and", "the", "for", "with", "using", "from", "that", "this", "will", "you", "your",
+    "have", "are", "role", "work", "team", "experience", "skills", "required", "preferred",
+    "strong", "good", "knowledge", "ability", "data", "developer", "engineer", "analyst",
+}
+
+
+def extract_github_username(raw_input: str) -> str:
+    """Parse a clean GitHub username from a username, @handle, or github.com URL."""
+    val = (raw_input or "").strip().lstrip("@").rstrip("/")
+    if not val:
+        return ""
+    if "github.com" in val.lower():
+        if not val.lower().startswith(("http://", "https://")):
+            val = f"https://{val}"
+        parts = [p for p in urlparse(val).path.split("/") if p]
+        val = parts[0] if parts else ""
+    if not re.match(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$", val):
+        return ""
+    return val
+
+
+def _scrape_profile_repos_html(username: str, client: httpx.Client) -> List[Dict[str, Any]]:
+    """Fallback HTML scraper when /users/{username}/repos hits API rate limit."""
+    repos: List[Dict[str, Any]] = []
+    seen = set()
+    try:
+        resp = client.get(f"{GITHUB_WEB_BASE}/{username}", params={"tab": "repositories"}, headers=_web_headers())
+        if resp.status_code != 200 or not resp.text:
+            return []
+        pattern = re.compile(rf'href="/{re.escape(username)}/([A-Za-z0-9_.-]+)"', re.I)
+        reserved = {"followers", "following", "stars", "repositories", "packages", "projects", "sponsors"}
+        for name in pattern.findall(resp.text):
+            low = name.lower()
+            if low in reserved or low in seen:
+                continue
+            seen.add(low)
+            repos.append(
+                {
+                    "name": name,
+                    "html_url": f"https://github.com/{username}/{name}",
+                    "description": "",
+                    "language": "",
+                    "topics": [],
+                    "fork": False,
+                    "archived": False,
+                    "default_branch": "main",
+                    "stargazers_count": 0,
+                    "forks_count": 0,
+                }
+            )
+    except httpx.HTTPError:
+        return []
+    return repos[:30]
+
+
+def rank_repos_against_jd(
+    repos: List[Dict[str, Any]],
+    jd_title: str = "",
+    jd_skills: Optional[List[str]] = None,
+    jd_text: str = "",
+    top_k: int = 3,
+) -> List[Dict[str, Any]]:
+    """
+    Filter out forks/archived repos and score remaining public repos against the JD
+    strictly from lightweight repo metadata (name, description, language, topics).
+    """
+    candidates = [
+        r for r in repos
+        if isinstance(r, dict)
+        and r.get("name")
+        and not r.get("fork", False)
+        and not r.get("archived", False)
+    ]
+    if not candidates:
+        return []
+
+    skills_list = [s.strip() for s in (jd_skills or []) if s and s.strip()]
+    jd_combined = f"{jd_title} {' '.join(skills_list)} {jd_text}".lower()
+    jd_tokens = {
+        tok
+        for tok in re.findall(r"[a-z0-9+#]{2,}", jd_combined)
+        if tok not in _PROFILE_STOPWORDS
+    }
+
+    scored: List[Tuple[float, Dict[str, Any]]] = []
+    for repo in candidates:
+        name = str(repo.get("name") or "")
+        desc = str(repo.get("description") or "")
+        lang = str(repo.get("language") or "")
+        topics = [str(t) for t in (repo.get("topics") or []) if t]
+        stars = int(repo.get("stargazers_count") or 0)
+
+        meta_text = f"{name.replace('-', ' ').replace('_', ' ')} {desc} {lang} {' '.join(topics)}".lower()
+        meta_tokens = set(re.findall(r"[a-z0-9+#]{2,}", meta_text))
+
+        matched_skills = [
+            sk for sk in skills_list
+            if re.search(rf"(?<![a-z0-9]){re.escape(sk.lower())}(?![a-z0-9])", meta_text)
+        ]
+        matched_keywords = sorted((jd_tokens & meta_tokens) - {s.lower() for s in matched_skills})
+
+        score = (len(matched_skills) * 4.0) + (len(matched_keywords) * 1.5)
+        if lang and lang.lower() in jd_tokens:
+            score += 2.0
+        if desc:
+            score += 0.5
+        if stars > 0:
+            score += min(1.0, stars * 0.1)
+
+        if matched_skills:
+            reason = f"Matches JD skills: {', '.join(matched_skills[:4])}"
+            if matched_keywords:
+                reason += f" · Keywords: {', '.join(matched_keywords[:3])}"
+        elif matched_keywords:
+            reason = f"Matches JD keywords: {', '.join(matched_keywords[:4])}"
+        elif lang:
+            reason = f"Recent {lang} repository matching technical profile"
+        else:
+            reason = "Recent non-fork repository"
+
+        enriched = dict(repo)
+        enriched["_relevanceScore"] = round(score, 2)
+        enriched["_relevanceReason"] = reason
+        scored.append((score, enriched))
+
+    scored.sort(key=lambda pair: (pair[0], str(pair[1].get("updated_at") or "")), reverse=True)
+    clamped_k = max(1, min(3, int(top_k)))
+    return [item for _, item in scored[:clamped_k]]
+
+
+def match_github_profile_to_jd(
+    username_or_url: str,
+    jd_title: str = "",
+    jd_skills: Optional[List[str]] = None,
+    jd_text: str = "",
+    top_k: int = 3,
+    client: Optional[httpx.Client] = None,
+) -> Dict[str, Any]:
+    """
+    Fetch public repos via 1 single GET /users/{username}/repos?sort=updated&per_page=30 call,
+    rank all non-fork/non-archived repos against the JD using metadata first, and run
+    verified metric extraction ONLY on the top 2-3 matched repos.
+    """
+    settings = get_settings()
+    username = extract_github_username(username_or_url)
+    if not username:
+        return {
+            "username": "",
+            "totalPublicScanned": 0,
+            "nonForkCandidates": 0,
+            "matchedCount": 0,
+            "results": [],
+            "combinedBullets": [],
+            "tokenConfigured": bool((settings.github_token or "").strip()),
+            "rateLimitStatus": {
+                "rateLimited": False,
+                "remaining": None,
+                "resetAt": None,
+                "limitTier": "5,000 req/hr (GITHUB_TOKEN)" if (settings.github_token or "").strip() else "60 req/hr (Unauthenticated)",
+            },
+            "error": "Provide a valid GitHub username or profile URL (e.g., rahulbansal024).",
+        }
+
+    own_client = client is None
+    http = client or httpx.Client(timeout=DEFAULT_TIMEOUT_SECONDS, follow_redirects=True)
+    headers = _api_headers()
+    rate_info: Dict[str, Any] = {"rateLimited": False, "remaining": None, "resetAt": None}
+    raw_repos: List[Dict[str, Any]] = []
+    api_rate_limited = False
+    error_msg = ""
+
+    try:
+        try:
+            resp = http.get(
+                f"{GITHUB_API_BASE}/users/{username}/repos",
+                params={"sort": "updated", "per_page": 30},
+                headers=headers,
+            )
+            rate_info = _extract_rate_limit_headers(resp)
+            if resp.status_code == 404:
+                error_msg = f"GitHub user '{username}' was not found."
+            elif resp.status_code in (403, 429):
+                api_rate_limited = True
+                rate_info["rateLimited"] = True
+                raw_repos = _scrape_profile_repos_html(username, http)
+            elif resp.status_code == 200:
+                payload = resp.json()
+                if isinstance(payload, list):
+                    raw_repos = payload
+            else:
+                api_rate_limited = True
+                raw_repos = _scrape_profile_repos_html(username, http)
+        except (httpx.HTTPError, ValueError):
+            api_rate_limited = True
+            raw_repos = _scrape_profile_repos_html(username, http)
+
+        if error_msg:
+            return {
+                "username": username,
+                "totalPublicScanned": 0,
+                "nonForkCandidates": 0,
+                "matchedCount": 0,
+                "results": [],
+                "combinedBullets": [],
+                "tokenConfigured": bool((settings.github_token or "").strip()),
+                "rateLimitStatus": {
+                    **rate_info,
+                    "limitTier": "5,000 req/hr (GITHUB_TOKEN)" if (settings.github_token or "").strip() else "60 req/hr (Unauthenticated)",
+                },
+                "error": error_msg,
+            }
+
+        non_fork_count = sum(
+            1 for r in raw_repos if isinstance(r, dict) and not r.get("fork", False) and not r.get("archived", False)
+        )
+        top_repos = rank_repos_against_jd(
+            raw_repos,
+            jd_title=jd_title,
+            jd_skills=jd_skills,
+            jd_text=jd_text,
+            top_k=max(2, min(3, int(top_k))),
+        )
+
+        # Deep-scan ONLY the top 2-3 matched repos using prefetched metadata
+        extracted_results: List[Dict[str, Any]] = []
+        for meta in top_repos:
+            repo_url = str(meta.get("html_url") or f"https://github.com/{username}/{meta['name']}")
+            res = fetch_github_repo_metrics(repo_url, client=http, prefetched_meta=meta)
+            res["relevanceScore"] = meta.get("_relevanceScore", 0.0)
+            res["relevanceReason"] = meta.get("_relevanceReason", "")
+            if rate_info["remaining"] is not None and res.get("rateLimitRemaining") is None:
+                res["rateLimitRemaining"] = rate_info["remaining"]
+            if res.get("rateLimited"):
+                api_rate_limited = True
+                if res.get("rateLimitResetAt"):
+                    rate_info["resetAt"] = res["rateLimitResetAt"]
+            extracted_results.append(res)
+
+        bullets = [r["suggestedBullet"] for r in extracted_results if r.get("suggestedBullet") and not r.get("error")]
+        warning = ""
+        if api_rate_limited:
+            reset_hint = f" Resets at {rate_info['resetAt']}." if rate_info.get("resetAt") else ""
+            warning = (
+                f"GitHub API rate limit triggered during scan.{reset_hint} "
+                "Add GITHUB_TOKEN in backend/.env to raise quota from 60 to 5,000 req/hr."
+            )
+
+        return {
+            "username": username,
+            "totalPublicScanned": len(raw_repos),
+            "nonForkCandidates": non_fork_count,
+            "matchedCount": len(extracted_results),
+            "results": extracted_results,
+            "combinedBullets": bullets,
+            "tokenConfigured": bool((settings.github_token or "").strip()),
+            "rateLimitStatus": {
+                "rateLimited": api_rate_limited,
+                "remaining": rate_info.get("remaining"),
+                "resetAt": rate_info.get("resetAt"),
+                "limitTier": "5,000 req/hr (GITHUB_TOKEN)" if (settings.github_token or "").strip() else "60 req/hr (Unauthenticated)",
+            },
+            "warning": warning,
+            "error": "" if (extracted_results or not api_rate_limited) else warning,
+        }
+    finally:
+        if own_client:
+            http.close()

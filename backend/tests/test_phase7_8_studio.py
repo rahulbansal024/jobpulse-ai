@@ -399,3 +399,162 @@ def test_github_extractor_rate_limit_and_ats90_audit(client: TestClient, monkeyp
     assert rl_res["rateLimitStatus"]["remaining"] == 0
     assert rl_res["rateLimitStatus"]["resetAt"] is not None
     assert "250 records" in " ".join(rl_res["results"][0]["verifiedFacts"])
+
+
+def test_github_profile_match_ranks_top_k_without_deep_scanning_irrelevant(client: TestClient, monkeypatch):
+    import base64
+    from app.services import github_extractor
+
+    called_urls = []
+    profile_repos = [
+        {
+            "name": "forked-sql-practice",
+            "html_url": "https://github.com/rahulbansal024/forked-sql-practice",
+            "description": "Python SQL analytics fork",
+            "language": "SQL",
+            "topics": ["sql", "analytics"],
+            "fork": True,
+            "archived": False,
+            "default_branch": "main",
+            "stargazers_count": 5,
+            "forks_count": 0,
+            "updated_at": "2026-11-29T10:00:00Z",
+        },
+        {
+            "name": "archived-old-notes",
+            "html_url": "https://github.com/rahulbansal024/archived-old-notes",
+            "description": "Archived Python SQL notes",
+            "language": "Python",
+            "topics": ["python", "sql"],
+            "fork": False,
+            "archived": True,
+            "default_branch": "main",
+            "stargazers_count": 1,
+            "forks_count": 0,
+            "updated_at": "2026-11-28T10:00:00Z",
+        },
+        {
+            "name": "css-toy-animations",
+            "html_url": "https://github.com/rahulbansal024/css-toy-animations",
+            "description": "Pure CSS hover animations",
+            "language": "CSS",
+            "topics": ["css", "animation"],
+            "fork": False,
+            "archived": False,
+            "default_branch": "main",
+            "stargazers_count": 0,
+            "forks_count": 0,
+            "updated_at": "2026-11-27T10:00:00Z",
+        },
+        {
+            "name": "retro-snake-game",
+            "html_url": "https://github.com/rahulbansal024/retro-snake-game",
+            "description": "2D arcade game loop",
+            "language": "C++",
+            "topics": ["game"],
+            "fork": False,
+            "archived": False,
+            "default_branch": "main",
+            "stargazers_count": 0,
+            "forks_count": 0,
+            "updated_at": "2026-11-26T10:00:00Z",
+        },
+        {
+            "name": "restaurant-orders-sql",
+            "html_url": "https://github.com/rahulbansal024/restaurant-orders-sql",
+            "description": "Data Analyst KPI dashboard with Python Pandas and SQL queries",
+            "language": "Python",
+            "topics": ["sql", "pandas", "power-bi", "data-analyst"],
+            "fork": False,
+            "archived": False,
+            "default_branch": "main",
+            "stargazers_count": 4,
+            "forks_count": 1,
+            "updated_at": "2026-11-29T09:00:00Z",
+        },
+        {
+            "name": "customer-retention-bi",
+            "html_url": "https://github.com/rahulbansal024/customer-retention-bi",
+            "description": "Excel and SQL cohort retention reporting pipeline",
+            "language": "Python",
+            "topics": ["python", "sql", "excel", "reporting"],
+            "fork": False,
+            "archived": False,
+            "default_branch": "main",
+            "stargazers_count": 3,
+            "forks_count": 0,
+            "updated_at": "2026-11-25T09:00:00Z",
+        },
+    ]
+
+    csv_orders = "id,item,qty,total\n" + "\n".join(f"{i},Dosa,2,180" for i in range(1, 301))
+    readme_orders = "## Purpose\nBuilt SQL & Pandas order pipeline to uncover revenue trends."
+
+    class _Resp:
+        def __init__(self, status_code: int, json_data=None, text: str = "", headers=None):
+            self.status_code = status_code
+            self._json = json_data
+            self.text = text
+            self.content = text.encode("utf-8")
+            self.headers = headers or {}
+
+        def json(self):
+            return self._json
+
+    class _MockClient:
+        def __init__(self, **_kw):
+            pass
+
+        def close(self):
+            pass
+
+        def get(self, url: str, **_kw):
+            called_urls.append(url)
+            if url.endswith("/users/rahulbansal024/repos"):
+                return _Resp(200, profile_repos, headers={"x-ratelimit-remaining": "55"})
+            if url.endswith("/restaurant-orders-sql/readme"):
+                return _Resp(200, {"encoding": "base64", "content": base64.b64encode(readme_orders.encode()).decode()})
+            if url.endswith("/customer-retention-bi/readme"):
+                return _Resp(200, {"encoding": "base64", "content": base64.b64encode(b"## Overview\nCohort churn analysis using SQL and Excel.").decode()})
+            if "/git/trees/" in url:
+                if "restaurant-orders-sql" in url:
+                    return _Resp(200, {"tree": [{"type": "blob", "path": "data/orders_clean.csv", "size": 4000}]})
+                if "customer-retention-bi" in url:
+                    return _Resp(200, {"tree": [{"type": "blob", "path": "sql/cohorts.sql", "size": 1200}]})
+            if url.endswith("/orders_clean.csv"):
+                return _Resp(200, text=csv_orders)
+            if url.endswith("/cohorts.sql"):
+                return _Resp(200, text="CREATE TABLE cohorts (id INT); SELECT * FROM cohorts;")
+            return _Resp(404)
+
+    monkeypatch.setattr(github_extractor.httpx, "Client", lambda **_kw: _MockClient())
+
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+    jobs = client.get("/api/v1/jobs").json()
+
+    resp = client.post(
+        "/api/v1/resume/github-match-profile",
+        json={
+            "github_username": "https://github.com/rahulbansal024",
+            "job_id": jobs[0]["id"],
+            "top_k": 2,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["username"] == "rahulbansal024"
+    assert data["totalPublicScanned"] == 6
+    assert data["nonForkCandidates"] == 4
+    assert data["matchedCount"] == 2
+
+    matched_names = [r["repo"] for r in data["results"]]
+    assert matched_names == ["restaurant-orders-sql", "customer-retention-bi"]
+    assert all(r["relevanceReason"] for r in data["results"])
+    assert "300 records" in " ".join(data["results"][0]["verifiedFacts"])
+
+    # Verify profile endpoint was hit ONCE and irrelevant/fork/archived repos were NEVER deep-scanned
+    assert called_urls.count("https://api.github.com/users/rahulbansal024/repos") == 1
+    for forbidden in ("forked-sql-practice", "archived-old-notes", "css-toy-animations", "retro-snake-game"):
+        assert not any(forbidden in u for u in called_urls)

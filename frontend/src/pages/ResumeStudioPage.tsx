@@ -61,7 +61,10 @@ export const ResumeStudioPage: React.FC<ResumeStudioPageProps> = ({
   } | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  // GitHub verified project metrics importer state
+  // GitHub verified project metrics importer & profile matcher state
+  const [githubProfileInput, setGithubProfileInput] = useState('');
+  const [githubTopK, setGithubTopK] = useState<2 | 3>(3);
+  const [matchingProfile, setMatchingProfile] = useState(false);
   const [githubUrlsInput, setGithubUrlsInput] = useState('');
   const [extractingGithub, setExtractingGithub] = useState(false);
   const [githubRateNote, setGithubRateNote] = useState<string | null>(null);
@@ -70,6 +73,7 @@ export const ResumeStudioPage: React.FC<ResumeStudioPageProps> = ({
       repoUrl: string;
       repo: string;
       purpose?: string;
+      relevanceReason?: string;
       toolsDetected: string[];
       verifiedFacts: string[];
       editedBullet: string;
@@ -154,6 +158,54 @@ Certifications: ${profile.certifications.join('; ')}`
     if (res.parsedText) setResumeText(res.parsedText);
     setStatusNote(
       `Parsed "${res.filename}" (${res.format ?? 'FILE'} · ${res.wordCount ?? res.parsedText.split(/\s+/).length} words) cleanly via backend PDF/DOCX extractor.`
+    );
+  };
+
+  const handleMatchGithubProfile = async () => {
+    const uname = githubProfileInput.trim();
+    if (!uname) return;
+    setMatchingProfile(true);
+    setGithubRateNote(null);
+    const jobIdForApi = targetJob && !targetJob.id.startsWith('job-') ? targetJob.id : undefined;
+    const jdFallbackText = !jobIdForApi && targetJob
+      ? `${targetJob.title} ${targetJob.requiredSkills.join(' ')} ${targetJob.preferredSkills.join(' ')} ${targetJob.description}`
+      : undefined;
+
+    const res = await apiClient.matchGitHubProfileToJd({
+      githubUsername: uname,
+      jobId: jobIdForApi,
+      jdText: jdFallbackText,
+      topK: githubTopK,
+    });
+    setMatchingProfile(false);
+    if (!res) {
+      setGithubRateNote('Connect FastAPI backend (port 8000) to scan GitHub profile.');
+      return;
+    }
+    if (res.error && res.results.length === 0) {
+      setGithubRateNote(res.error);
+      setGithubProjects([]);
+      return;
+    }
+    setGithubProjects(
+      res.results.map((r) => ({
+        repoUrl: r.repoUrl,
+        repo: r.repo || r.repoUrl,
+        purpose: r.purpose,
+        relevanceReason: r.relevanceReason,
+        toolsDetected: r.toolsDetected ?? [],
+        verifiedFacts: r.verifiedFacts ?? [],
+        editedBullet: r.suggestedBullet ?? '',
+        included: !r.error && Boolean(r.suggestedBullet),
+        warning: r.warning,
+        error: r.error,
+      }))
+    );
+    const rl = res.rateLimitStatus;
+    const remTxt = rl.remaining !== null && rl.remaining !== undefined ? ` · Remaining: ${rl.remaining}` : '';
+    const resetTxt = rl.resetAt ? ` · Resets: ${rl.resetAt}` : '';
+    setGithubRateNote(
+      `Matched top ${res.matchedCount} of ${res.nonForkCandidates} non-fork repos for ${targetJob?.title ?? 'target JD'} · ${rl.limitTier}${remTxt}${resetTxt}`
     );
   };
 
@@ -366,13 +418,51 @@ Certifications: ${profile.certifications.join('; ')}`
                 </div>
               </div>
 
-              <textarea
-                rows={2}
-                value={githubUrlsInput}
-                onChange={(e) => setGithubUrlsInput(e.target.value)}
-                placeholder="Paste public GitHub repo URL(s), e.g. https://github.com/rahulbansal024/jobpulse-ai (one per line)"
-                className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-              />
+              {/* Auto-Match Top 2-3 Projects from GitHub Profile */}
+              <div className="space-y-1.5 rounded-lg border border-blue-100 bg-white p-2.5 dark:border-blue-900/40 dark:bg-slate-900">
+                <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  Auto-Match from GitHub Profile (1 API call · skips forks)
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={githubProfileInput}
+                    onChange={(e) => setGithubProfileInput(e.target.value)}
+                    placeholder="GitHub username or URL (e.g. rahulbansal024)"
+                    className="min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <select
+                    value={githubTopK}
+                    onChange={(e) => setGithubTopK(Number(e.target.value) === 2 ? 2 : 3)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value={3}>Top 3</option>
+                    <option value={2}>Top 2</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={matchingProfile || !githubProfileInput.trim()}
+                    onClick={handleMatchGithubProfile}
+                    className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {matchingProfile ? 'Scanning Profile...' : 'Find Top 2–3 Projects for JD'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-500">
+                  Or extract specific repository URL(s) manually:
+                </p>
+                <textarea
+                  rows={2}
+                  value={githubUrlsInput}
+                  onChange={(e) => setGithubUrlsInput(e.target.value)}
+                  placeholder="Paste public GitHub repo URL(s), e.g. https://github.com/rahulbansal024/jobpulse-ai (one per line)"
+                  className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+              </div>
 
               {githubRateNote && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -413,6 +503,11 @@ Certifications: ${profile.certifications.join('; ')}`
                         </div>
                       </div>
 
+                      {proj.relevanceReason && (
+                        <p className="mt-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                          JD Match: {proj.relevanceReason}
+                        </p>
+                      )}
                       {proj.verifiedFacts.length > 0 && (
                         <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
                           Verified facts: {proj.verifiedFacts.join(' · ')}

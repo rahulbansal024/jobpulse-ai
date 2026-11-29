@@ -501,6 +501,8 @@ class ApiClient {
       verifiedFacts: string[];
       filesScanned?: string[];
       suggestedBullet: string;
+      relevanceScore?: number;
+      relevanceReason?: string;
       rateLimited: boolean;
       rateLimitRemaining?: number | null;
       rateLimitResetAt?: string | null;
@@ -522,6 +524,63 @@ class ApiClient {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({ urls }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async matchGitHubProfileToJd(payload: {
+    githubUsername: string;
+    jobId?: string;
+    jdText?: string;
+    topK?: number;
+  }): Promise<{
+    username: string;
+    totalPublicScanned: number;
+    nonForkCandidates: number;
+    matchedCount: number;
+    results: Array<{
+      repoUrl: string;
+      owner: string;
+      repo: string;
+      title?: string;
+      purpose?: string;
+      toolsDetected: string[];
+      verifiedFacts: string[];
+      suggestedBullet: string;
+      relevanceScore?: number;
+      relevanceReason?: string;
+      rateLimited: boolean;
+      rateLimitRemaining?: number | null;
+      rateLimitResetAt?: string | null;
+      warning?: string;
+      error?: string;
+    }>;
+    combinedBullets: string[];
+    tokenConfigured: boolean;
+    rateLimitStatus: {
+      rateLimited: boolean;
+      remaining?: number | null;
+      resetAt?: string | null;
+      limitTier: string;
+    };
+    warning?: string;
+    error?: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/resume/github-match-profile`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          github_username: payload.githubUsername,
+          job_id: payload.jobId,
+          jd_text: payload.jdText,
+          top_k: payload.topK ?? 3,
+        }),
       });
       if (!res.ok) return null;
       return res.json();

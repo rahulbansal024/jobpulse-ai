@@ -28,7 +28,10 @@ from app.engines.resume_studio import (
 from app.models.job import Job
 from app.models.studio import InterviewSession, ResumeAnalysis, ResumeFile
 from app.models.user import Profile, User
-from app.services.github_extractor import extract_multiple_github_repos
+from app.services.github_extractor import (
+    extract_multiple_github_repos,
+    match_github_profile_to_jd,
+)
 
 router = APIRouter(tags=["Study Mentor, Copilot, Resume & Interview"])
 
@@ -54,6 +57,17 @@ class ResumeAnalyzeRequest(BaseModel):
 
 class GitHubExtractRequest(BaseModel):
     urls: List[str] = Field(..., min_length=1, max_length=10)
+
+
+class GitHubProfileMatchRequest(BaseModel):
+    github_username: Optional[str] = None
+    githubUsername: Optional[str] = None
+    job_id: Optional[str] = None
+    jobId: Optional[str] = None
+    jd_text: Optional[str] = None
+    jdText: Optional[str] = None
+    top_k: int = Field(default=3, ge=2, le=3)
+    topK: Optional[int] = Field(default=None, ge=2, le=3)
 
 
 class InterviewGenerateRequest(BaseModel):
@@ -239,6 +253,44 @@ def extract_github_project_metrics(
 ) -> Dict[str, Any]:
     """Extract strictly verified GitHub repository metrics (zero fabrication, rate-limit safe)."""
     return extract_multiple_github_repos(payload.urls)
+
+
+@router.post("/resume/github-match-profile")
+def match_github_profile_projects(
+    payload: GitHubProfileMatchRequest,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Scan a public GitHub profile in 1 API call, rank non-fork repos against target JD metadata,
+    and extract verified metrics ONLY from the top 2-3 matched repos.
+    """
+    username = (payload.github_username or payload.githubUsername or "").strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="Provide github_username or profile URL.")
+
+    job_id = payload.job_id or payload.jobId
+    jd_title = ""
+    jd_skills: List[str] = []
+    jd_extra = payload.jd_text or payload.jdText or ""
+
+    if job_id:
+        job = db.get(Job, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Target job not found.")
+        jd_title = job.title
+        jd_skills = list(dict.fromkeys([*(job.required_skills or []), *(job.preferred_skills or [])]))
+        if not jd_extra:
+            jd_extra = f"{job.description or ''} {' '.join(job.responsibilities or [])}"
+
+    k = payload.topK if payload.topK is not None else payload.top_k
+    return match_github_profile_to_jd(
+        username_or_url=username,
+        jd_title=jd_title,
+        jd_skills=jd_skills,
+        jd_text=jd_extra,
+        top_k=k,
+    )
 
 
 @router.get("/resumes/{resume_id}/export")
