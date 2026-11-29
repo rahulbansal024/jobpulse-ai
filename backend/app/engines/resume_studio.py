@@ -11,7 +11,12 @@ from pypdf import PdfReader
 from app.models.job import Job
 from app.models.user import Profile
 from app.providers.llm import get_llm_provider
-from app.services.ats_audit import evaluate_ats_90_audit
+from app.services.ats_audit import (
+    categorize_skills_for_ats,
+    clean_resume_bullet_rule_based,
+    contains_unverified_numbers,
+    evaluate_ats_90_audit,
+)
 
 ACTION_VERBS = (
     "built", "designed", "developed", "implemented", "analyzed", "automated",
@@ -117,22 +122,23 @@ def _build_zero_fabrication_rewrites(
 
     rewrites: List[Dict[str, Any]] = []
     role_hint = f"aligned with {job.title}" if job else "for ATS clarity"
-    for raw in candidates[:3]:
+    for raw in candidates[:4]:
         clean_orig = raw.lstrip("-*• ").strip()
-        words = clean_orig.split()
+        rule_improved, rule_reasons = clean_resume_bullet_rule_based(clean_orig)
+        words = rule_improved.split()
         starts_with_action = bool(words) and words[0].lower().rstrip(",:.") in ACTION_VERBS
-        has_number = bool(re.search(r"\d", clean_orig))
+        has_number = bool(re.search(r"\d", rule_improved))
 
-        suggested = clean_orig
-        reasons: List[str] = []
-        if not starts_with_action:
-            suggested = f"Built and {clean_orig[0].lower() + clean_orig[1:]}" if len(clean_orig) > 1 else clean_orig
-            reasons.append("Start with a direct action verb")
+        suggested = rule_improved
+        reasons: List[str] = list(rule_reasons)
+        if not starts_with_action and len(rule_improved) > 1:
+            suggested = f"Built and {rule_improved[0].lower() + rule_improved[1:]}"
+            reasons.append("Start with a direct action verb (Action Verb + Stack + Impact)")
         if not has_number:
-            suggested = f"{suggested.rstrip('.')} — verified on [add real dataset size / test count / latency observed]."
-            reasons.append("Add a verified outcome/scale metric from your actual work (placeholder provided)")
+            suggested = f"{suggested.rstrip('.')} — verified across [add real record/dataset/test count observed]."
+            reasons.append("Add a verified outcome/scale metric from your actual work (never fabricate)")
 
-        if covered_keywords and not any(k.lower() in clean_orig.lower() for k in covered_keywords[:3]):
+        if covered_keywords and not any(k.lower() in rule_improved.lower() for k in covered_keywords[:3]):
             kw_note = ", ".join(covered_keywords[:2])
             reasons.append(f"Highlight verified tools ({kw_note}) {role_hint} where actually used")
 
@@ -141,8 +147,8 @@ def _build_zero_fabrication_rewrites(
                 {
                     "original": clean_orig,
                     "suggested": suggested,
-                    "reason": "; ".join(reasons),
-                    "zeroFabricationRule": "Grounded strictly in your existing bullet; replace bracketed placeholder only with verified facts.",
+                    "reason": "; ".join(dict.fromkeys(reasons)),
+                    "zeroFabricationRule": "Grounded strictly in your existing bullet; numbers protected against hallucination.",
                 }
             )
     return rewrites
@@ -250,15 +256,49 @@ def analyze_resume_against_job(
 
     cert_lines = [f"- {c.name}" for c in profile.certifications]
 
+    jd_keywords_all = list(dict.fromkeys([*(job.required_skills or []), *(job.preferred_skills or [])])) if job else []
+    skill_section_lines = categorize_skills_for_ats(skill_list, jd_keywords_all)
+    skills_block = "\n".join(skill_section_lines) if skill_section_lines else ", ".join(skill_list)
+
     target_line = f"Target Role: {job.title} | {job.company}\n\n" if job else ""
-    summary_text = profile.headline or "Candidate targeting software, data analytics, and technical roles."
+    base_summary = profile.headline or "Candidate targeting software, data analytics, and technical roles."
+    if job and job.title.lower() not in base_summary.lower():
+        deg = f"{profile.educations[0].degree} ({profile.educations[0].specialization}) " if profile.educations else ""
+        summary_text = (
+            f"{deg}{job.title} candidate with hands-on experience in {', '.join(covered_keywords[:4] or skill_list[:4])}. "
+            f"{base_summary}."
+        ).strip()
+    else:
+        summary_text = base_summary
+
+    # Optional Gemini zero-fabrication bullet & summary polish (verified against source numbers)
+    provider = get_llm_provider()
+    if provider.is_configured() and proj_lines:
+        try:
+            source_guard = f"{text}\n" + "\n".join(proj_lines) + f"\n{summary_text}"
+            res = provider.generate_text(
+                f"Target Role: {job.title if job else 'Technical Role'}\n"
+                f"Verified Skills: {', '.join(skill_list[:15])}\n"
+                f"Current Summary: {summary_text}\n"
+                "Polish ONLY the Summary into 2 third-person sentences mirroring the target role in sentence 1. "
+                "STRICT HONESTY: Do not invent any skills, projects, or numbers absent from the input.",
+                system_prompt="You are an ATS 90+ technical editor. Output plain summary text only (no JSON, no first-person pronouns).",
+            )
+            if res.text and not contains_unverified_numbers(source_guard, res.text):
+                cleaned_sum = re.sub(r"\$+", "", res.text.strip())
+                if len(cleaned_sum.split()) >= 12 and not re.search(r"\b(?:I|my|me)\b", cleaned_sum):
+                    summary_text = cleaned_sum
+        except Exception:
+            pass
+
+    github_contact = f" | {profile.github_url}" if getattr(profile, "github_url", "") else ""
     tailored_md = (
         f"# {profile.full_name}\n"
-        f"{profile.city}, {profile.state}, {profile.country} | {profile.phone}\n\n"
+        f"{profile.city}, {profile.state}, {profile.country} | {profile.phone}{github_contact}\n\n"
         f"{target_line}"
         f"## Summary\n{summary_text}\n\n"
         f"## Education\n" + ("\n".join(edu_lines) if edu_lines else "- Add verified degree details") + "\n\n"
-        f"## Technical Skills\n{', '.join(skill_list)}\n\n"
+        f"## Technical Skills\n{skills_block}\n\n"
         f"## Projects & Experience\n" + ("\n".join(proj_lines) if proj_lines else "- Add verified project bullets") + "\n\n"
         f"## Certifications\n" + ("\n".join(cert_lines) if cert_lines else "- None listed")
     )

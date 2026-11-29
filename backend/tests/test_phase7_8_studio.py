@@ -528,10 +528,23 @@ def test_github_profile_match_ranks_top_k_without_deep_scanning_irrelevant(clien
             return _Resp(404)
 
     monkeypatch.setattr(github_extractor.httpx, "Client", lambda **_kw: _MockClient())
+    github_extractor.clear_github_profile_cache()
 
     auth = client.post("/api/v1/auth/demo-login")
     headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
     jobs = client.get("/api/v1/jobs").json()
+
+    # Verify persistent githubUrl endpoint & profile serialization
+    gp = client.patch(
+        "/api/v1/profile/github",
+        json={"githubUrl": "https://github.com/rahulbansal024"},
+        headers=headers,
+    )
+    assert gp.status_code == 200
+    assert gp.json()["githubUrl"] == "https://github.com/rahulbansal024"
+    prof = client.get("/api/v1/profile", headers=headers)
+    assert prof.status_code == 200
+    assert prof.json()["githubUrl"] == "https://github.com/rahulbansal024"
 
     resp = client.post(
         "/api/v1/resume/github-match-profile",
@@ -548,13 +561,41 @@ def test_github_profile_match_ranks_top_k_without_deep_scanning_irrelevant(clien
     assert data["totalPublicScanned"] == 6
     assert data["nonForkCandidates"] == 4
     assert data["matchedCount"] == 2
+    assert data["rateLimitStatus"]["cacheHit"] is False
 
     matched_names = [r["repo"] for r in data["results"]]
     assert matched_names == ["restaurant-orders-sql", "customer-retention-bi"]
     assert all(r["relevanceReason"] for r in data["results"])
     assert "300 records" in " ".join(data["results"][0]["verifiedFacts"])
 
+    # Second profile match call within 30 min must hit cache (0 additional /users/ calls)
+    resp2 = client.post(
+        "/api/v1/resume/github-match-profile",
+        json={"github_username": "rahulbansal024", "job_id": jobs[0]["id"], "top_k": 2},
+        headers=headers,
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["rateLimitStatus"]["cacheHit"] is True
+
     # Verify profile endpoint was hit ONCE and irrelevant/fork/archived repos were NEVER deep-scanned
     assert called_urls.count("https://api.github.com/users/rahulbansal024/repos") == 1
     for forbidden in ("forked-sql-practice", "archived-old-notes", "css-toy-animations", "retro-snake-game"):
         assert not any(forbidden in u for u in called_urls)
+    github_extractor.clear_github_profile_cache()
+
+    # Verify ported ResumeForge AI deterministic rules & numeric anti-fabrication guard
+    from app.services.ats_audit import (
+        categorize_skills_for_ats,
+        clean_resume_bullet_rule_based,
+        contains_unverified_numbers,
+    )
+
+    cleaned_b, reasons = clean_resume_bullet_rule_based("Responsible for building various SQL dashboards in order to track KPIs")
+    assert cleaned_b.startswith("Built ")
+    assert "various" not in cleaned_b.lower()
+    assert len(reasons) >= 1
+    assert contains_unverified_numbers("Built SQL dashboard on 1,173 records", "Built SQL dashboard on 51,290 records") is True
+    assert contains_unverified_numbers("Built SQL dashboard on 1,173 records", "Automated SQL analytics across 1,173 records") is False
+    cats = categorize_skills_for_ats(["Python", "SQL", "Power BI", "Communication"], ["SQL", "Python"])
+    assert any("Databases & SQL" in c for c in cats)
+    assert not any("Communication" in c for c in cats)

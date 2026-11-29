@@ -13,6 +13,7 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   headline: 'MCA (AI & Data Science) · Fresher · Python, SQL, ML & Full-Stack',
   careerGoals:
     'Secure a Data Analyst / AI-ML / Software Engineering role or qualify for Government IT Officer & Technical Cadre exams (IBPS SO IT, NIC, ISRO, RPSC).',
+  githubUrl: '',
   dailyStudyHours: 4,
   educations: [
     {

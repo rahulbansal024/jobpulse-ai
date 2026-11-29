@@ -335,7 +335,17 @@ export function App() {
             )}
 
             {activePage === 'resume' && (
-              <ResumeStudioPage profile={profile} jobs={jobs} />
+              <ResumeStudioPage
+                profile={profile}
+                jobs={jobs}
+                onSaveGitHubUrl={async (githubUrl: string) => {
+                  localStorage.setItem('jobpulse_github_url', githubUrl);
+                  setProfile((prev) => ({ ...prev, githubUrl }));
+                  if (apiConnected) {
+                    await apiClient.saveGitHubUrl(githubUrl);
+                  }
+                }}
+              />
             )}
 
             {activePage === 'applications' && (

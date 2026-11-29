@@ -31,6 +31,10 @@ class MatchWeightsSchema(BaseModel):
     jobType: int = 5
 
 
+class GitHubUrlPatch(BaseModel):
+    githubUrl: str = ""
+
+
 class ProfilePayload(BaseModel):
     fullName: str
     email: str
@@ -43,6 +47,7 @@ class ProfilePayload(BaseModel):
     category: str = "General"
     headline: str = ""
     careerGoals: str = ""
+    githubUrl: str = ""
     dailyStudyHours: int = 4
     educations: List[EducationSchema] = Field(default_factory=list)
     skills: List[str] = Field(default_factory=list)

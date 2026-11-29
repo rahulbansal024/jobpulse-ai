@@ -110,6 +110,7 @@ export interface UserProfile {
   category: string;
   headline: string;
   careerGoals: string;
+  githubUrl?: string;
   dailyStudyHours: number;
   educations: EducationItem[];
   skills: string[];

@@ -15,6 +15,7 @@ from app.models.user import (
 )
 from app.schemas.profile import (
     EducationSchema,
+    GitHubUrlPatch,
     MatchWeightsSchema,
     ProfilePayload,
     ProjectSchema,
@@ -38,6 +39,7 @@ def _serialize_profile(profile: Profile, email: str) -> ProfilePayload:
         category=profile.category,
         headline=profile.headline,
         careerGoals=profile.career_goals,
+        githubUrl=profile.github_url or "",
         dailyStudyHours=profile.daily_study_hours,
         educations=[
             EducationSchema(
@@ -108,6 +110,7 @@ def update_profile(
     profile.category = payload.category
     profile.headline = payload.headline
     profile.career_goals = payload.careerGoals
+    profile.github_url = (payload.githubUrl or "").strip()
     profile.daily_study_hours = payload.dailyStudyHours
     profile.languages = payload.languages
 
@@ -164,3 +167,18 @@ def update_profile(
     db.commit()
     db.refresh(profile)
     return _serialize_profile(profile, current_user.email)
+
+
+@router.patch("/github")
+def patch_profile_github(
+    payload: GitHubUrlPatch,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    if not profile:
+        profile = create_default_profile_for_user(db, current_user)
+    profile.github_url = (payload.githubUrl or "").strip()
+    db.commit()
+    db.refresh(profile)
+    return {"githubUrl": profile.github_url}

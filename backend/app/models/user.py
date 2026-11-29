@@ -47,6 +47,7 @@ class Profile(Base):
     category: Mapped[str] = mapped_column(String(40), default="General")
     headline: Mapped[str] = mapped_column(String(255), default="")
     career_goals: Mapped[str] = mapped_column(Text, default="")
+    github_url: Mapped[str] = mapped_column(String(255), default="")
     daily_study_hours: Mapped[int] = mapped_column(Integer, default=4)
     languages: Mapped[list] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(

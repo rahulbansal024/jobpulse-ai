@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import io
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 import xml.etree.ElementTree as ET
@@ -28,8 +29,37 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_DATA_FILES = 6
 MAX_OTHER_FILES = 8
 MAX_RAW_BYTES = 3_000_000
-MAX_CSV_STREAM_BYTES = 15_000_000
+MAX_CSV_STREAM_BYTES = 30_000_000
 MAX_XLSX_BYTES = 15_000_000
+PROFILE_CACHE_TTL_SECONDS = 1800
+
+# 30-min TTL repo list cache per username to stay safely within GitHub API rate limits
+_PROFILE_REPO_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]], Dict[str, Any]]] = {}
+
+_SKILL_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "python": ("python", "python3", "py"),
+    "sql": ("sql", "tsql", "t-sql", "pl/sql", "mysql", "postgresql", "postgres", "sqlite"),
+    "postgresql": ("postgresql", "postgres", "psql"),
+    "mysql": ("mysql",),
+    "pandas": ("pandas",),
+    "numpy": ("numpy",),
+    "scikit-learn": ("scikit-learn", "scikit learn", "sklearn"),
+    "power bi": ("power bi", "powerbi", "dax"),
+    "tableau": ("tableau",),
+    "excel": ("excel", "ms excel"),
+    "fastapi": ("fastapi",),
+    "react": ("react", "reactjs"),
+    "typescript": ("typescript", "ts"),
+    "docker": ("docker",),
+    "machine learning": ("machine learning", "ml", "scikit-learn", "sklearn", "xgboost", "lightgbm"),
+}
+
+
+def clear_github_profile_cache(username: Optional[str] = None) -> None:
+    if username:
+        _PROFILE_REPO_CACHE.pop(username.strip().lower(), None)
+    else:
+        _PROFILE_REPO_CACHE.clear()
 
 _SKIP_DIR_PARTS = {
     ".git",
@@ -257,6 +287,65 @@ def _extract_metrics_from_text(text: str, bucket: Dict[str, List[str]]) -> None:
         bucket["ml_scores"].append(f"{val_clean} {norm_name}")
     for val, metric_name in _ML_METRIC_BEFORE_RE.findall(text):
         bucket["ml_scores"].append(f"{val.strip()} {metric_name.strip().title()}")
+
+
+def _stream_csv_counts(raw_url: str, http: httpx.Client) -> Tuple[int, int]:
+    """O(1)-memory streaming CSV row/column counter up to 30 MB (ported from ResumeForge AI)."""
+    total = 0
+    truncated = False
+    first_chunk = b""
+    row_lines = 0
+    partial = b""
+
+    def _consume_chunks(chunk_iter):
+        nonlocal total, truncated, first_chunk, row_lines, partial
+        for chunk in chunk_iter:
+            if not chunk:
+                continue
+            if total + len(chunk) > MAX_CSV_STREAM_BYTES:
+                truncated = True
+                break
+            total += len(chunk)
+            if not first_chunk:
+                first_chunk = chunk[:8192]
+            buf = partial + chunk
+            lines = buf.split(b"\n")
+            partial = lines[-1]
+            for ln in lines[:-1]:
+                if ln.strip():
+                    row_lines += 1
+
+    try:
+        if hasattr(http, "stream"):
+            with http.stream("GET", raw_url, headers=_web_headers()) as resp:
+                if resp.status_code != 200:
+                    return 0, 0
+                _consume_chunks(resp.iter_bytes(chunk_size=65536))
+        else:
+            resp = http.get(raw_url, headers=_web_headers())
+            if resp.status_code != 200:
+                return 0, 0
+            _consume_chunks([resp.content])
+    except httpx.HTTPError:
+        return 0, 0
+
+    if not truncated and partial.strip():
+        row_lines += 1
+
+    col_count = 0
+    if first_chunk:
+        header_line = first_chunk.split(b"\n", 1)[0].decode("utf-8", errors="replace")
+        try:
+            header = next(csv.reader([header_line]), None)
+            if header:
+                col_count = len([h for h in header if h is not None])
+        except csv.Error:
+            col_count = 0
+
+    if truncated:
+        return 0, col_count
+    data_rows = max(0, row_lines - 1) if row_lines > 1 else 0
+    return data_rows, col_count
 
 
 def _analyze_csv_text(text: str, truncated: bool = False) -> Tuple[int, int]:
@@ -635,9 +724,9 @@ def fetch_github_repo_metrics(
             except (httpx.HTTPError, ValueError):
                 api_rate_limited = True
 
-        # 2. README.md
-        readme_text = ""
-        if not api_rate_limited:
+        # 2. README.md (reuse prefetched raw README if provided by profile matcher)
+        readme_text = str(prefetched_meta.get("_readme_text") or "") if prefetched_meta else ""
+        if not readme_text and not api_rate_limited:
             try:
                 rm_resp = http.get(f"{GITHUB_API_BASE}/repos/{owner}/{repo}/readme", headers=headers)
                 if rm_resp.status_code in (403, 429):
@@ -723,6 +812,17 @@ def fetch_github_repo_metrics(
             lower = path.lower()
             tier = _data_file_priority(path)
             raw_url = f"{GITHUB_RAW_BASE}/{owner}/{repo}/{default_branch}/{path}"
+
+            if lower.endswith(".csv"):
+                r_c, c_c = _stream_csv_counts(raw_url, http)
+                if r_c > 0 or c_c > 0:
+                    files_scanned.append(path)
+                if r_c > 0:
+                    dataset_results.append((tier, r_c, c_c))
+                elif c_c > 0:
+                    bucket["scale_metrics"].append(f"{c_c} columns")
+                continue
+
             try:
                 f_resp = http.get(raw_url, headers=_web_headers())
                 if f_resp.status_code != 200:
@@ -735,13 +835,7 @@ def fetch_github_repo_metrics(
                 continue
             files_scanned.append(path)
 
-            if lower.endswith(".csv"):
-                r_c, c_c = _analyze_csv_text(raw_bytes.decode("utf-8", errors="replace"))
-                if r_c > 0:
-                    dataset_results.append((tier, r_c, c_c))
-                elif c_c > 0:
-                    bucket["scale_metrics"].append(f"{c_c} columns")
-            elif lower.endswith(".xlsx"):
+            if lower.endswith(".xlsx"):
                 r_x, c_x = _analyze_xlsx_bytes(f_resp.content[:MAX_XLSX_BYTES])
                 if r_x > 0:
                     dataset_results.append((tier, r_x, c_x))
@@ -760,7 +854,10 @@ def fetch_github_repo_metrics(
                 total_sql_tables += py_t_c
 
         if readme_rows:
-            pass
+            if not readme_cols and dataset_results:
+                _, _, best_cols = max(dataset_results, key=lambda x: (-x[0], x[1], x[2]))
+                if best_cols > 0:
+                    bucket["scale_metrics"].append(f"{best_cols} columns")
         elif dataset_results:
             _, best_rows, best_cols = max(dataset_results, key=lambda x: (-x[0], x[1], x[2]))
             col_phrase = readme_cols[0] if readme_cols else (f"{best_cols} columns" if best_cols > 0 else "")
@@ -943,16 +1040,29 @@ def _scrape_profile_repos_html(username: str, client: httpx.Client) -> List[Dict
     return repos[:30]
 
 
+def _skill_matches_text(skill: str, text_lower: str) -> bool:
+    sk_low = (skill or "").strip().lower()
+    if not sk_low:
+        return False
+    aliases = _SKILL_ALIASES.get(sk_low, (sk_low,))
+    for candidate in aliases:
+        pat = rf"(?<![a-z0-9]){re.escape(candidate)}(?![a-z0-9])"
+        if re.search(pat, text_lower):
+            return True
+    return False
+
+
 def rank_repos_against_jd(
     repos: List[Dict[str, Any]],
     jd_title: str = "",
     jd_skills: Optional[List[str]] = None,
     jd_text: str = "",
     top_k: int = 3,
+    readme_by_repo: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Filter out forks/archived repos and score remaining public repos against the JD
-    strictly from lightweight repo metadata (name, description, language, topics).
+    using name + description + primary language + topics + optional raw README text.
     """
     candidates = [
         r for r in repos
@@ -972,6 +1082,7 @@ def rank_repos_against_jd(
         if tok not in _PROFILE_STOPWORDS
     }
 
+    rm_map = readme_by_repo or {}
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for repo in candidates:
         name = str(repo.get("name") or "")
@@ -979,19 +1090,22 @@ def rank_repos_against_jd(
         lang = str(repo.get("language") or "")
         topics = [str(t) for t in (repo.get("topics") or []) if t]
         stars = int(repo.get("stargazers_count") or 0)
+        readme_snippet = str(rm_map.get(name.lower()) or "")[:3000]
 
         meta_text = f"{name.replace('-', ' ').replace('_', ' ')} {desc} {lang} {' '.join(topics)}".lower()
-        meta_tokens = set(re.findall(r"[a-z0-9+#]{2,}", meta_text))
+        combined_text = f"{meta_text} {readme_snippet.lower()}"
+        combined_tokens = set(re.findall(r"[a-z0-9+#]{2,}", combined_text))
 
-        matched_skills = [
-            sk for sk in skills_list
-            if re.search(rf"(?<![a-z0-9]){re.escape(sk.lower())}(?![a-z0-9])", meta_text)
-        ]
-        matched_keywords = sorted((jd_tokens & meta_tokens) - {s.lower() for s in matched_skills})
+        matched_skills = [sk for sk in skills_list if _skill_matches_text(sk, combined_text)]
+        matched_keywords = sorted((jd_tokens & combined_tokens) - {s.lower() for s in matched_skills})
 
         score = (len(matched_skills) * 4.0) + (len(matched_keywords) * 1.5)
-        if lang and lang.lower() in jd_tokens:
+        if lang and _skill_matches_text(lang, jd_combined):
             score += 2.0
+        elif lang and lang.lower() in jd_tokens:
+            score += 2.0
+        if readme_snippet and any(_skill_matches_text(sk, readme_snippet.lower()) for sk in skills_list):
+            score += 1.5
         if desc:
             score += 0.5
         if stars > 0:
@@ -1009,6 +1123,8 @@ def rank_repos_against_jd(
             reason = "Recent non-fork repository"
 
         enriched = dict(repo)
+        if readme_snippet:
+            enriched["_readme_text"] = readme_snippet
         enriched["_relevanceScore"] = round(score, 2)
         enriched["_relevanceReason"] = reason
         scored.append((score, enriched))
@@ -1018,6 +1134,42 @@ def rank_repos_against_jd(
     return [item for _, item in scored[:clamped_k]]
 
 
+def _prefetch_candidate_readmes(
+    username: str,
+    candidates: List[Dict[str, Any]],
+    jd_skills: Optional[List[str]],
+    jd_title: str,
+    jd_text: str,
+    http: httpx.Client,
+) -> Dict[str, str]:
+    """
+    Zero-API-quota raw README enrichment for non-fork candidates whose metadata already
+    shows partial JD signal or lacks a description (skipping clearly unrelated CSS/game repos).
+    """
+    initial_ranked = rank_repos_against_jd(
+        candidates,
+        jd_title=jd_title,
+        jd_skills=jd_skills,
+        jd_text=jd_text,
+        top_k=min(8, len(candidates)),
+    )
+    readme_map: Dict[str, str] = {}
+    for repo in initial_ranked:
+        if repo.get("_relevanceScore", 0.0) <= 0.5 and repo.get("description"):
+            continue
+        name = str(repo.get("name") or "")
+        branch = str(repo.get("default_branch") or "main").strip()
+        if not name:
+            continue
+        try:
+            raw_rm = http.get(f"{GITHUB_RAW_BASE}/{username}/{name}/{branch}/README.md", headers=_web_headers())
+            if raw_rm.status_code == 200 and raw_rm.text:
+                readme_map[name.lower()] = raw_rm.text
+        except httpx.HTTPError:
+            continue
+    return readme_map
+
+
 def match_github_profile_to_jd(
     username_or_url: str,
     jd_title: str = "",
@@ -1025,11 +1177,12 @@ def match_github_profile_to_jd(
     jd_text: str = "",
     top_k: int = 3,
     client: Optional[httpx.Client] = None,
+    use_cache: bool = True,
 ) -> Dict[str, Any]:
     """
-    Fetch public repos via 1 single GET /users/{username}/repos?sort=updated&per_page=30 call,
-    rank all non-fork/non-archived repos against the JD using metadata first, and run
-    verified metric extraction ONLY on the top 2-3 matched repos.
+    Fetch public repos via 1 single GET /users/{username}/repos?sort=updated&per_page=30 call
+    (cached per username for 30 min), rank non-fork/non-archived repos against the JD using
+    name + description + language + topics + README, and run verified metric extraction ONLY on top 2-3.
     """
     settings = get_settings()
     username = extract_github_username(username_or_url)
@@ -1044,6 +1197,7 @@ def match_github_profile_to_jd(
             "tokenConfigured": bool((settings.github_token or "").strip()),
             "rateLimitStatus": {
                 "rateLimited": False,
+                "cacheHit": False,
                 "remaining": None,
                 "resetAt": None,
                 "limitTier": "5,000 req/hr (GITHUB_TOKEN)" if (settings.github_token or "").strip() else "60 req/hr (Unauthenticated)",
@@ -1057,32 +1211,43 @@ def match_github_profile_to_jd(
     rate_info: Dict[str, Any] = {"rateLimited": False, "remaining": None, "resetAt": None}
     raw_repos: List[Dict[str, Any]] = []
     api_rate_limited = False
+    cache_hit = False
     error_msg = ""
 
     try:
-        try:
-            resp = http.get(
-                f"{GITHUB_API_BASE}/users/{username}/repos",
-                params={"sort": "updated", "per_page": 30},
-                headers=headers,
-            )
-            rate_info = _extract_rate_limit_headers(resp)
-            if resp.status_code == 404:
-                error_msg = f"GitHub user '{username}' was not found."
-            elif resp.status_code in (403, 429):
+        cache_key = username.lower()
+        now_mono = time.monotonic()
+        cached = _PROFILE_REPO_CACHE.get(cache_key) if use_cache else None
+        if cached and (now_mono - cached[0]) < PROFILE_CACHE_TTL_SECONDS:
+            raw_repos = list(cached[1])
+            rate_info = dict(cached[2])
+            cache_hit = True
+        else:
+            try:
+                resp = http.get(
+                    f"{GITHUB_API_BASE}/users/{username}/repos",
+                    params={"sort": "updated", "per_page": 30},
+                    headers=headers,
+                )
+                rate_info = _extract_rate_limit_headers(resp)
+                if resp.status_code == 404:
+                    error_msg = f"GitHub user '{username}' was not found."
+                elif resp.status_code in (403, 429):
+                    api_rate_limited = True
+                    rate_info["rateLimited"] = True
+                    raw_repos = _scrape_profile_repos_html(username, http)
+                elif resp.status_code == 200:
+                    payload = resp.json()
+                    if isinstance(payload, list):
+                        raw_repos = payload
+                        if use_cache:
+                            _PROFILE_REPO_CACHE[cache_key] = (now_mono, list(raw_repos), dict(rate_info))
+                else:
+                    api_rate_limited = True
+                    raw_repos = _scrape_profile_repos_html(username, http)
+            except (httpx.HTTPError, ValueError):
                 api_rate_limited = True
-                rate_info["rateLimited"] = True
                 raw_repos = _scrape_profile_repos_html(username, http)
-            elif resp.status_code == 200:
-                payload = resp.json()
-                if isinstance(payload, list):
-                    raw_repos = payload
-            else:
-                api_rate_limited = True
-                raw_repos = _scrape_profile_repos_html(username, http)
-        except (httpx.HTTPError, ValueError):
-            api_rate_limited = True
-            raw_repos = _scrape_profile_repos_html(username, http)
 
         if error_msg:
             return {
@@ -1095,30 +1260,34 @@ def match_github_profile_to_jd(
                 "tokenConfigured": bool((settings.github_token or "").strip()),
                 "rateLimitStatus": {
                     **rate_info,
+                    "cacheHit": cache_hit,
                     "limitTier": "5,000 req/hr (GITHUB_TOKEN)" if (settings.github_token or "").strip() else "60 req/hr (Unauthenticated)",
                 },
                 "error": error_msg,
             }
 
-        non_fork_count = sum(
-            1 for r in raw_repos if isinstance(r, dict) and not r.get("fork", False) and not r.get("archived", False)
-        )
+        non_fork_repos = [
+            r for r in raw_repos if isinstance(r, dict) and not r.get("fork", False) and not r.get("archived", False)
+        ]
+        non_fork_count = len(non_fork_repos)
+        readme_map = _prefetch_candidate_readmes(username, non_fork_repos, jd_skills, jd_title, jd_text, http)
         top_repos = rank_repos_against_jd(
-            raw_repos,
+            non_fork_repos,
             jd_title=jd_title,
             jd_skills=jd_skills,
             jd_text=jd_text,
             top_k=max(2, min(3, int(top_k))),
+            readme_by_repo=readme_map,
         )
 
-        # Deep-scan ONLY the top 2-3 matched repos using prefetched metadata
+        # Deep-scan ONLY the top 2-3 matched repos using prefetched metadata & README
         extracted_results: List[Dict[str, Any]] = []
         for meta in top_repos:
             repo_url = str(meta.get("html_url") or f"https://github.com/{username}/{meta['name']}")
             res = fetch_github_repo_metrics(repo_url, client=http, prefetched_meta=meta)
             res["relevanceScore"] = meta.get("_relevanceScore", 0.0)
             res["relevanceReason"] = meta.get("_relevanceReason", "")
-            if rate_info["remaining"] is not None and res.get("rateLimitRemaining") is None:
+            if rate_info.get("remaining") is not None and res.get("rateLimitRemaining") is None:
                 res["rateLimitRemaining"] = rate_info["remaining"]
             if res.get("rateLimited"):
                 api_rate_limited = True
@@ -1145,6 +1314,7 @@ def match_github_profile_to_jd(
             "tokenConfigured": bool((settings.github_token or "").strip()),
             "rateLimitStatus": {
                 "rateLimited": api_rate_limited,
+                "cacheHit": cache_hit,
                 "remaining": rate_info.get("remaining"),
                 "resetAt": rate_info.get("resetAt"),
                 "limitTier": "5,000 req/hr (GITHUB_TOKEN)" if (settings.github_token or "").strip() else "60 req/hr (Unauthenticated)",

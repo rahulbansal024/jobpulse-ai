@@ -7,11 +7,67 @@ Grammar/Spelling Hygiene, and Role/Keyword Relevance on a 100-point scale.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.models.job import Job
 
 STANDARD_ATS_HEADINGS = ("summary", "skills", "experience", "projects", "education")
+
+COMMON_MISSPELLINGS: Dict[str, str] = {
+    "recieve": "receive",
+    "occured": "occurred",
+    "seperate": "separate",
+    "acheivement": "achievement",
+    "managment": "management",
+    "experiance": "experience",
+    "responsbility": "responsibility",
+    "responsibilites": "responsibilities",
+    "developement": "development",
+    "algoritm": "algorithm",
+    "databse": "database",
+    "anaylsis": "analysis",
+    "programing": "programming",
+    "langauge": "language",
+    "sucessful": "successful",
+    "enviroment": "environment",
+    "performace": "performance",
+    "optmized": "optimized",
+    "teh": "the",
+}
+
+WEAK_OPENER_REPLACEMENTS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"^(?:was\s+)?responsible\s+for\s+building\s+", re.I), "Built "),
+    (re.compile(r"^(?:was\s+)?responsible\s+for\s+developing\s+", re.I), "Developed "),
+    (re.compile(r"^(?:was\s+)?responsible\s+for\s+analyzing\s+", re.I), "Analyzed "),
+    (re.compile(r"^(?:was\s+)?responsible\s+for\s+managing\s+", re.I), "Managed "),
+    (re.compile(r"^(?:was\s+)?responsible\s+for\s+", re.I), "Executed "),
+    (re.compile(r"^worked\s+on\s+building\s+", re.I), "Built "),
+    (re.compile(r"^worked\s+on\s+developing\s+", re.I), "Developed "),
+    (re.compile(r"^worked\s+on\s+creating\s+", re.I), "Created "),
+    (re.compile(r"^worked\s+on\s+", re.I), "Developed "),
+    (re.compile(r"^helped\s+(?:with|in|to)\s+build(?:ing)?\s+", re.I), "Built "),
+    (re.compile(r"^helped\s+(?:with|in|to)\s+analyz(?:e|ing)\s+", re.I), "Analyzed "),
+    (re.compile(r"^helped\s+(?:with|in|to)\s+", re.I), "Contributed to "),
+    (re.compile(r"^assisted\s+(?:with|in)\s+", re.I), "Supported "),
+    (re.compile(r"^duties\s+included\s+", re.I), "Delivered "),
+    (re.compile(r"^tasked\s+with\s+", re.I), "Managed "),
+]
+
+FILLER_PHRASE_CLEANUPS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"\bin order to\b", re.I), "to"),
+    (re.compile(r"\bwith the help of\b", re.I), "using"),
+    (re.compile(r"\bby making use of\b", re.I), "using"),
+    (re.compile(r"\bsuccessfully\s+", re.I), ""),
+    (re.compile(r"\beffectively\s+", re.I), ""),
+    (re.compile(r"\bvarious\s+", re.I), ""),
+]
+
+_FILLER_SOFT_SKILLS = {
+    "logical reasoning", "communication", "verbal communication", "written communication",
+    "interpersonal skills", "teamwork", "collaboration", "problem solving", "problem-solving",
+    "time management", "hardworking", "self-motivated", "adaptability", "quick learner",
+    "leadership", "critical thinking", "analytical thinking", "attention to detail",
+}
 
 STRONG_ACTION_VERBS = (
     "achieved", "analyzed", "architected", "automated", "built", "created", "cleaned",
@@ -263,3 +319,77 @@ def evaluate_ats_90_audit(resume_text: str, job: Optional[Job] = None) -> Dict[s
         "weaknesses": weaknesses,
         "recommendations": list(dict.fromkeys(recommendations)),
     }
+
+
+def clean_resume_bullet_rule_based(bullet: str) -> Tuple[str, List[str]]:
+    """Deterministic ResumeForge AI bullet improvement preserving verified facts."""
+    improved = re.sub(r"^(?:[-*•●▪]\s+|\d+[.)]\s+)", "", (bullet or "").strip()).strip()
+    reasons: List[str] = []
+
+    for pat, repl in WEAK_OPENER_REPLACEMENTS:
+        if pat.match(improved):
+            improved = pat.sub(repl, improved, count=1).strip()
+            reasons.append("Replaced passive opener with direct action verb")
+            break
+
+    for pat, repl in FILLER_PHRASE_CLEANUPS:
+        next_val = pat.sub(repl, improved)
+        if next_val != improved:
+            improved = re.sub(r"\s{2,}", " ", next_val).strip()
+            if "Removed filler phrasing" not in reasons:
+                reasons.append("Removed filler phrasing")
+
+    for wrong, right in COMMON_MISSPELLINGS.items():
+        if re.search(rf"\b{re.escape(wrong)}\b", improved, re.I):
+            improved = re.sub(rf"\b{re.escape(wrong)}\b", right, improved, flags=re.I)
+            reasons.append(f"Fixed spelling ('{wrong}' -> '{right}')")
+
+    return improved, reasons
+
+
+def contains_unverified_numbers(source_text: str, rewritten_text: str) -> bool:
+    """Fact guard: return True if rewritten_text introduces numeric values absent from source_text."""
+    src_nums = {n.replace(",", "") for n in re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?", source_text or "")}
+    new_nums = {n.replace(",", "") for n in re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?", rewritten_text or "")}
+    return bool(new_nums - src_nums)
+
+
+def categorize_skills_for_ats(
+    skills: List[str],
+    jd_keywords: Optional[List[str]] = None,
+) -> List[str]:
+    """Group verified skills into clean ATS-scannable category lines prioritized by target JD."""
+    if not skills:
+        return []
+    jd_order = {k.strip().lower(): i for i, k in enumerate(jd_keywords or []) if k.strip()}
+    jd_allowed = set(jd_order.keys())
+
+    buckets: Dict[str, List[str]] = {
+        "BI & Visualization": [],
+        "Databases & SQL": [],
+        "Programming & Data Analysis": [],
+        "Tools & Platforms": [],
+    }
+    bi_kw = ("power bi", "dax", "power query", "tableau", "visualization", "dashboard", "reporting", "kpi")
+    sql_kw = ("sql", "mysql", "postgresql", "postgres", "sqlite", "mongodb", "dbms", "etl", "eda")
+    prog_kw = ("python", "pandas", "numpy", "scikit", "sklearn", "fastapi", "react", "typescript", "javascript", "java", "c++", "excel", "machine learning")
+
+    ordered = sorted(
+        list(dict.fromkeys(s.strip() for s in skills if s.strip())),
+        key=lambda s: (0 if s.lower() in jd_order else 1, jd_order.get(s.lower(), 999), s.lower()),
+    )
+
+    for sk in ordered:
+        low = sk.lower()
+        if low in _FILLER_SOFT_SKILLS and low not in jd_allowed:
+            continue
+        if any(k in low for k in bi_kw):
+            buckets["BI & Visualization"].append(sk)
+        elif any(k in low for k in sql_kw) and not low.startswith(("python", "java", "c++")):
+            buckets["Databases & SQL"].append(sk)
+        elif any(k in low for k in prog_kw):
+            buckets["Programming & Data Analysis"].append(sk)
+        else:
+            buckets["Tools & Platforms"].append(sk)
+
+    return [f"- **{cat}:** {', '.join(items)}" for cat, items in buckets.items() if items]

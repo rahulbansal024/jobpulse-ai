@@ -18,15 +18,54 @@ import { apiClient } from '../services/api';
 interface ResumeStudioPageProps {
   profile: UserProfile;
   jobs: JobRecord[];
+  onSaveGitHubUrl?: (githubUrl: string) => Promise<void> | void;
+}
+
+function pickBestDefaultJob(safeJobs: JobRecord[]): JobRecord | undefined {
+  if (safeJobs.length === 0) return undefined;
+  const fullDbJobs = safeJobs.filter(
+    (j) =>
+      !j.id.startsWith('job-') &&
+      j.requiredSkills.length >= 2 &&
+      j.description.length >= 80 &&
+      !j.description.toLowerCase().startsWith('official notice link from')
+  );
+  if (fullDbJobs.length > 0) {
+    return [...fullDbJobs].sort(
+      (a, b) =>
+        b.requiredSkills.length * 20 +
+        b.description.length -
+        (a.requiredSkills.length * 20 + a.description.length)
+    )[0];
+  }
+  const anyFull = safeJobs.find((j) => j.requiredSkills.length >= 2 && j.description.length >= 80);
+  return anyFull ?? safeJobs.find((j) => !j.id.startsWith('job-')) ?? safeJobs[0];
+}
+
+function upsertVerifiedGithubSection(baseText: string, bullets: string[]): string {
+  const cleanBase = baseText.replace(/\n*## Verified GitHub Projects[\s\S]*?(?=\n## |\s*$)/i, '').trim();
+  if (bullets.length === 0) return cleanBase;
+  const formatted = bullets
+    .map((b) => (b.trim().startsWith('-') ? b.trim() : `- ${b.trim()}`))
+    .join('\n');
+  return `${cleanBase}\n\n## Verified GitHub Projects\n${formatted}`;
+}
+
+function extractShortUsername(val: string): string {
+  const cleaned = (val || '').trim().replace(/^@/, '').replace(/\/+$/, '');
+  if (!cleaned) return '';
+  const m = cleaned.match(/github\.com\/([A-Za-z0-9-]+)/i);
+  return m ? m[1] : cleaned;
 }
 
 export const ResumeStudioPage: React.FC<ResumeStudioPageProps> = ({
   profile,
   jobs,
+  onSaveGitHubUrl,
 }) => {
   const safeJobs = jobs.filter((j) => j.trustRiskLevel !== 'High Risk');
   const [studioTab, setStudioTab] = useState<'resume' | 'interview' | 'cover'>('resume');
-  const [targetJobId, setTargetJobId] = useState(safeJobs[0]?.id ?? '');
+  const [targetJobId, setTargetJobId] = useState(() => pickBestDefaultJob(safeJobs)?.id ?? '');
   const [uploadedName, setUploadedName] = useState<string | null>(null);
   const [resumeId, setResumeId] = useState<string | null>(null);
   const [backendSuggestions, setBackendSuggestions] = useState<string[]>([]);
@@ -61,10 +100,15 @@ export const ResumeStudioPage: React.FC<ResumeStudioPageProps> = ({
   } | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  // GitHub verified project metrics importer & profile matcher state
-  const [githubProfileInput, setGithubProfileInput] = useState('');
+  // GitHub saved profile & verified metrics importer state
+  const storedInitialGithub =
+    (profile.githubUrl || '').trim() || localStorage.getItem('jobpulse_github_url') || '';
+  const [savedGithubUrl, setSavedGithubUrl] = useState(storedInitialGithub);
+  const [editingGithub, setEditingGithub] = useState(!storedInitialGithub);
+  const [githubProfileInput, setGithubProfileInput] = useState(storedInitialGithub);
   const [githubTopK, setGithubTopK] = useState<2 | 3>(3);
   const [matchingProfile, setMatchingProfile] = useState(false);
+  const [autoMatchedKey, setAutoMatchedKey] = useState<string>('');
   const [githubUrlsInput, setGithubUrlsInput] = useState('');
   const [extractingGithub, setExtractingGithub] = useState(false);
   const [githubRateNote, setGithubRateNote] = useState<string | null>(null);
@@ -118,13 +162,30 @@ Certifications: ${profile.certifications.join('; ')}`
   const [coverLetter, setCoverLetter] = useState<string | null>(null);
 
   useEffect(() => {
-    if (safeJobs.length > 0 && (!targetJobId || targetJobId.startsWith('job-'))) {
-      const dbFirst = safeJobs.find((j) => !j.id.startsWith('job-'));
-      if (dbFirst) setTargetJobId(dbFirst.id);
+    const best = pickBestDefaultJob(safeJobs);
+    if (!best) return;
+    const current = safeJobs.find((j) => j.id === targetJobId);
+    const currentIsPoor =
+      !current ||
+      current.id.startsWith('job-') ||
+      current.requiredSkills.length === 0 ||
+      current.description.toLowerCase().startsWith('official notice link from');
+    if (currentIsPoor && best.id !== targetJobId) {
+      setTargetJobId(best.id);
     }
   }, [safeJobs, targetJobId]);
 
-  const targetJob = safeJobs.find((j) => j.id === targetJobId) ?? safeJobs[0];
+  useEffect(() => {
+    const incoming = (profile.githubUrl || '').trim();
+    if (incoming && !savedGithubUrl) {
+      setSavedGithubUrl(incoming);
+      setGithubProfileInput(incoming);
+      setEditingGithub(false);
+      localStorage.setItem('jobpulse_github_url', incoming);
+    }
+  }, [profile.githubUrl, savedGithubUrl]);
+
+  const targetJob = safeJobs.find((j) => j.id === targetJobId) ?? pickBestDefaultJob(safeJobs);
 
   const analysis = useMemo(() => {
     if (!targetJob) return null;
@@ -161,20 +222,36 @@ Certifications: ${profile.certifications.join('; ')}`
     );
   };
 
-  const handleMatchGithubProfile = async () => {
-    const uname = githubProfileInput.trim();
-    if (!uname) return;
+  const handleMatchGithubProfile = async (overrideUsername?: string, autoTrigger = false) => {
+    const uname = (overrideUsername ?? githubProfileInput ?? savedGithubUrl).trim();
+    if (!uname || !targetJob) return;
     setMatchingProfile(true);
     setGithubRateNote(null);
-    const jobIdForApi = targetJob && !targetJob.id.startsWith('job-') ? targetJob.id : undefined;
-    const jdFallbackText = !jobIdForApi && targetJob
-      ? `${targetJob.title} ${targetJob.requiredSkills.join(' ')} ${targetJob.preferredSkills.join(' ')} ${targetJob.description}`
-      : undefined;
+
+    if (!autoTrigger || !savedGithubUrl) {
+      setSavedGithubUrl(uname);
+      setEditingGithub(false);
+      localStorage.setItem('jobpulse_github_url', uname);
+      if (onSaveGitHubUrl) {
+        await onSaveGitHubUrl(uname);
+      }
+    }
+
+    const jobIdForApi = !targetJob.id.startsWith('job-') ? targetJob.id : undefined;
+    const fullJdText = [
+      targetJob.title,
+      targetJob.requiredSkills.length ? `Required Skills: ${targetJob.requiredSkills.join(', ')}` : '',
+      targetJob.preferredSkills.length ? `Preferred Skills: ${targetJob.preferredSkills.join(', ')}` : '',
+      targetJob.description,
+      targetJob.responsibilities.join('. '),
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     const res = await apiClient.matchGitHubProfileToJd({
       githubUsername: uname,
       jobId: jobIdForApi,
-      jdText: jdFallbackText,
+      jdText: fullJdText,
       topK: githubTopK,
     });
     setMatchingProfile(false);
@@ -187,27 +264,49 @@ Certifications: ${profile.certifications.join('; ')}`
       setGithubProjects([]);
       return;
     }
-    setGithubProjects(
-      res.results.map((r) => ({
-        repoUrl: r.repoUrl,
-        repo: r.repo || r.repoUrl,
-        purpose: r.purpose,
-        relevanceReason: r.relevanceReason,
-        toolsDetected: r.toolsDetected ?? [],
-        verifiedFacts: r.verifiedFacts ?? [],
-        editedBullet: r.suggestedBullet ?? '',
-        included: !r.error && Boolean(r.suggestedBullet),
-        warning: r.warning,
-        error: r.error,
-      }))
-    );
+
+    const mapped = res.results.map((r) => ({
+      repoUrl: r.repoUrl,
+      repo: r.repo || r.repoUrl,
+      purpose: r.purpose,
+      relevanceReason: r.relevanceReason,
+      toolsDetected: r.toolsDetected ?? [],
+      verifiedFacts: r.verifiedFacts ?? [],
+      editedBullet: r.suggestedBullet ?? '',
+      included: !r.error && Boolean(r.suggestedBullet),
+      warning: r.warning,
+      error: r.error,
+    }));
+    setGithubProjects(mapped);
+
+    // Automatically inject top 2-3 JD-matched verified project metrics into Resume Draft
+    const autoBullets = mapped
+      .filter((p) => p.included && p.editedBullet.trim() && !p.error)
+      .map((p) => p.editedBullet.trim());
+    if (autoBullets.length > 0) {
+      setResumeText((prev) => upsertVerifiedGithubSection(prev, autoBullets));
+      setStatusNote(
+        `Auto-matched & inserted top ${autoBullets.length} verified GitHub project(s) for ${targetJob.title}.`
+      );
+    }
+
     const rl = res.rateLimitStatus;
+    const cacheTag = rl.cacheHit ? ' · 30m cache hit (0 API calls)' : '';
     const remTxt = rl.remaining !== null && rl.remaining !== undefined ? ` · Remaining: ${rl.remaining}` : '';
     const resetTxt = rl.resetAt ? ` · Resets: ${rl.resetAt}` : '';
     setGithubRateNote(
-      `Matched top ${res.matchedCount} of ${res.nonForkCandidates} non-fork repos for ${targetJob?.title ?? 'target JD'} · ${rl.limitTier}${remTxt}${resetTxt}`
+      `Matched top ${res.matchedCount} of ${res.nonForkCandidates} non-fork repos for ${targetJob.title} · ${rl.limitTier}${cacheTag}${remTxt}${resetTxt}`
     );
   };
+
+  useEffect(() => {
+    const uname = savedGithubUrl.trim();
+    if (!uname || !targetJob) return;
+    const key = `${uname.toLowerCase()}::${targetJob.id}::${githubTopK}`;
+    if (autoMatchedKey === key) return;
+    setAutoMatchedKey(key);
+    handleMatchGithubProfile(uname, true);
+  }, [savedGithubUrl, targetJob?.id, githubTopK]);
 
   const handleExtractGithub = async () => {
     const rawUrls = githubUrlsInput
@@ -245,12 +344,11 @@ Certifications: ${profile.certifications.join('; ')}`
   };
 
   const handleInsertGithubIntoDraft = () => {
-    const chosen = githubProjects.filter((p) => p.included && p.editedBullet.trim() && !p.error);
+    const chosen = githubProjects
+      .filter((p) => p.included && p.editedBullet.trim() && !p.error)
+      .map((p) => p.editedBullet.trim());
     if (chosen.length === 0) return;
-    const block = chosen
-      .map((p) => (p.editedBullet.trim().startsWith('-') ? p.editedBullet.trim() : `- ${p.editedBullet.trim()}`))
-      .join('\n');
-    setResumeText((prev) => `${prev.trim()}\n\n## Verified GitHub Projects\n${block}`);
+    setResumeText((prev) => upsertVerifiedGithubSection(prev, chosen));
     setStatusNote(`Inserted ${chosen.length} verified GitHub project bullet(s) into your draft.`);
   };
 
@@ -418,37 +516,85 @@ Certifications: ${profile.certifications.join('; ')}`
                 </div>
               </div>
 
-              {/* Auto-Match Top 2-3 Projects from GitHub Profile */}
-              <div className="space-y-1.5 rounded-lg border border-blue-100 bg-white p-2.5 dark:border-blue-900/40 dark:bg-slate-900">
-                <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                  Auto-Match from GitHub Profile (1 API call · skips forks)
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    value={githubProfileInput}
-                    onChange={(e) => setGithubProfileInput(e.target.value)}
-                    placeholder="GitHub username or URL (e.g. rahulbansal024)"
-                    className="min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  />
-                  <select
-                    value={githubTopK}
-                    onChange={(e) => setGithubTopK(Number(e.target.value) === 2 ? 2 : 3)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    <option value={3}>Top 3</option>
-                    <option value={2}>Top 2</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={matchingProfile || !githubProfileInput.trim()}
-                    onClick={handleMatchGithubProfile}
-                    className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    {matchingProfile ? 'Scanning Profile...' : 'Find Top 2–3 Projects for JD'}
-                  </button>
+              {/* Saved GitHub Connection Badge OR Connect Profile Form */}
+              <div className="space-y-2 rounded-lg border border-blue-100 bg-white p-2.5 dark:border-blue-900/40 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    Auto-Match Top 2–3 Projects from GitHub (30-min cache · skips forks)
+                  </p>
+                  {savedGithubUrl && !editingGithub && (
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        Connected: {extractShortUsername(savedGithubUrl)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGithubProfileInput(savedGithubUrl);
+                          setEditingGithub(true);
+                        }}
+                        className="text-[11px] font-medium text-brand-600 hover:underline dark:text-blue-400"
+                      >
+                        [Change]
+                      </button>
+                      <select
+                        value={githubTopK}
+                        onChange={(e) => setGithubTopK(Number(e.target.value) === 2 ? 2 : 3)}
+                        className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-950"
+                      >
+                        <option value={3}>Top 3</option>
+                        <option value={2}>Top 2</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={matchingProfile}
+                        onClick={() => handleMatchGithubProfile(savedGithubUrl, false)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {matchingProfile ? 'Matching...' : 'Re-Match for JD'}
+                      </button>
+                    </div>
+                  )}
                 </div>
+
+                {(!savedGithubUrl || editingGithub) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={githubProfileInput}
+                      onChange={(e) => setGithubProfileInput(e.target.value)}
+                      placeholder="GitHub username or URL (e.g. rahulbansal024)"
+                      className="min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    />
+                    <select
+                      value={githubTopK}
+                      onChange={(e) => setGithubTopK(Number(e.target.value) === 2 ? 2 : 3)}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      <option value={3}>Top 3</option>
+                      <option value={2}>Top 2</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={matchingProfile || !githubProfileInput.trim()}
+                      onClick={() => handleMatchGithubProfile()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      {matchingProfile ? 'Scanning Profile...' : 'Save & Find Top 2–3 Projects'}
+                    </button>
+                    {savedGithubUrl && editingGithub && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingGithub(false)}
+                        className="text-[11px] text-slate-500 hover:underline"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5">

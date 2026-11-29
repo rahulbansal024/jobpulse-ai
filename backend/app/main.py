@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect, text
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
@@ -14,12 +15,24 @@ from app.workers.scheduler import start_scheduler, stop_scheduler
 import app.models  # noqa: F401
 
 
+def _ensure_additive_columns() -> None:
+    """Safely add additive columns (e.g., profiles.github_url) to pre-existing dev SQLite/Postgres DBs."""
+    try:
+        cols = {c["name"] for c in inspect(engine).get_columns("profiles")}
+        if "github_url" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE profiles ADD COLUMN github_url VARCHAR(255) DEFAULT ''"))
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Initialize schema in dev mode, seed baseline demo data, and manage background scheduler."""
     settings = get_settings()
     logger.info("Starting %s in %s mode", settings.app_name, settings.app_env)
     Base.metadata.create_all(bind=engine)
+    _ensure_additive_columns()
     with SessionLocal() as db:
         seed_initial_data(db)
     if settings.enable_scheduler:

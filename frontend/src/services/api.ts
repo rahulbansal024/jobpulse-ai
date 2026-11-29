@@ -65,6 +65,21 @@ class ApiClient {
     return res.json();
   }
 
+  async saveGitHubUrl(githubUrl: string): Promise<{ githubUrl: string } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/profile/github`, {
+        method: 'PATCH',
+        headers: this.headers(),
+        body: JSON.stringify({ githubUrl }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
   async fetchJobs(): Promise<JobRecord[] | null> {
     try {
       const res = await fetch(`${API_BASE}/jobs`);
@@ -513,6 +528,7 @@ class ApiClient {
     tokenConfigured: boolean;
     rateLimitStatus: {
       rateLimited: boolean;
+      cacheHit?: boolean;
       remaining?: number | null;
       resetAt?: string | null;
       limitTier: string;
@@ -563,6 +579,7 @@ class ApiClient {
     tokenConfigured: boolean;
     rateLimitStatus: {
       rateLimited: boolean;
+      cacheHit?: boolean;
       remaining?: number | null;
       resetAt?: string | null;
       limitTier: string;
