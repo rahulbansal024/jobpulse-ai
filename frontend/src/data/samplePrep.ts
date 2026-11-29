@@ -207,7 +207,7 @@ export const PRACTICE_QUESTIONS: QuizQuestion[] = [
     id: 'q-1',
     topic: 'SQL Window Functions',
     subject: 'SQL & DBMS',
-    sourceLabel: 'AI Practice',
+    sourceLabel: 'AI-Generated Practice',
     sourceNote: 'AI-generated practice question for Data Analyst / IT Officer prep (not an official PYQ).',
     difficulty: 'Medium',
     question:
@@ -221,7 +221,7 @@ export const PRACTICE_QUESTIONS: QuizQuestion[] = [
     id: 'q-2',
     topic: 'Normalization & Keys',
     subject: 'CS Core (IBPS SO / NIC)',
-    sourceLabel: 'AI Practice',
+    sourceLabel: 'AI-Generated Practice',
     sourceNote: 'AI-generated practice question aligned with IT Officer DBMS topics.',
     difficulty: 'Medium',
     question:
@@ -235,7 +235,7 @@ export const PRACTICE_QUESTIONS: QuizQuestion[] = [
     id: 'q-3',
     topic: 'AI & ML Evaluation',
     subject: 'AI & Data Science',
-    sourceLabel: 'AI Practice',
+    sourceLabel: 'AI-Generated Practice',
     sourceNote: 'AI-generated practice question for ML Intern interviews.',
     difficulty: 'Easy',
     question:
@@ -249,7 +249,7 @@ export const PRACTICE_QUESTIONS: QuizQuestion[] = [
     id: 'q-4',
     topic: 'Computer Networks',
     subject: 'CS Core (IBPS SO / NIC)',
-    sourceLabel: 'AI Practice',
+    sourceLabel: 'AI-Generated Practice',
     sourceNote: 'AI-generated practice question for NIC / IBPS SO networking.',
     difficulty: 'Medium',
     question:

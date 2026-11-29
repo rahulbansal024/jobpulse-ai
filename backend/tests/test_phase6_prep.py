@@ -78,7 +78,7 @@ def test_resources_syllabus_and_study_planner(client: TestClient):
 def test_quiz_grading_and_adaptive_mastery(client: TestClient):
     questions = client.get("/api/v1/quizzes/questions").json()
     assert len(questions) >= 3
-    assert all(q["sourceLabel"] == "AI Practice" for q in questions)
+    assert all(q["sourceLabel"] == "AI-Generated Practice" for q in questions)
 
     auth = client.post("/api/v1/auth/demo-login")
     headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
@@ -87,9 +87,13 @@ def test_quiz_grading_and_adaptive_mastery(client: TestClient):
         questions[0]["id"]: questions[0]["correctIndex"],  # correct
         questions[1]["id"]: (questions[1]["correctIndex"] + 1) % 4,  # incorrect
     }
+    response_times = {
+        questions[0]["id"]: 22,
+        questions[1]["id"]: 90,
+    }
     sub = client.post(
         "/api/v1/quizzes/submit",
-        json={"title": "Unit Test Quiz", "answers": answers},
+        json={"title": "Unit Test Quiz", "answers": answers, "responseTimes": response_times},
         headers=headers,
     )
     assert sub.status_code == 200
@@ -97,7 +101,11 @@ def test_quiz_grading_and_adaptive_mastery(client: TestClient):
     assert sdata["totalQuestions"] == 2
     assert sdata["correctCount"] == 1
     assert questions[1]["topic"] in sdata["weakTopics"]
+    assert len(sdata["suggestedRevisionTasks"]) >= 1
+    assert sdata["results"][0]["sourceLabel"] == "AI-Generated Practice"
 
     mastery = client.get("/api/v1/progress/mastery", headers=headers)
     assert mastery.status_code == 200
-    assert len(mastery.json()) >= 4
+    m_rows = mastery.json()
+    assert len(m_rows) >= 4
+    assert all("accuracyPct" in row and "avgTimeSec" in row and "needsRevision" in row for row in m_rows)

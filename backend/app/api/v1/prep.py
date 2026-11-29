@@ -41,6 +41,7 @@ class GeneratePlanRequest(BaseModel):
 class QuizSubmitRequest(BaseModel):
     title: str = "Practice Set"
     answers: Dict[str, int]
+    responseTimes: Optional[Dict[str, int]] = None
 
 
 def _serialize_task(t: StudyTask) -> Dict[str, Any]:
@@ -190,7 +191,7 @@ def list_quiz_questions(
             "id": q.id,
             "topic": q.topic,
             "subject": q.subject,
-            "sourceLabel": q.source_label,
+            "sourceLabel": "Verified PYQ" if q.source_label in ("Verified PYQ", "Verified PYQ Reference") else "AI-Generated Practice",
             "sourceNote": q.source_note,
             "difficulty": q.difficulty,
             "question": q.question_text,
@@ -208,7 +209,13 @@ def submit_quiz(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    return grade_quiz_submission(db, current_user.id, payload.answers, payload.title)
+    return grade_quiz_submission(
+        db,
+        current_user.id,
+        payload.answers,
+        payload.title,
+        payload.responseTimes,
+    )
 
 
 @router.get("/progress/mastery")
@@ -229,8 +236,10 @@ def get_topic_mastery(
             "topic": r.topic,
             "attempted": r.attempted,
             "correct": r.correct,
+            "accuracyPct": round((r.correct / max(r.attempted, 1)) * 100, 1),
             "avgTimeSec": r.avg_time_sec,
             "masteryScore": r.mastery_score,
+            "needsRevision": r.mastery_score < 65,
             "lastRevised": r.last_revised,
         }
         for r in rows

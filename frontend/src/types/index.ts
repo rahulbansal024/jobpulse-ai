@@ -16,7 +16,9 @@ export type ProvenanceTag =
   | 'Official Portal Ref'
   | 'AI-Extracted'
   | 'AI-Inferred'
-  | 'AI Practice';
+  | 'AI Practice'
+  | 'AI-Generated Practice'
+  | 'Verified PYQ';
 
 export type SectorType = 'Private' | 'Government' | 'PSU' | 'Banking';
 
@@ -38,6 +40,8 @@ export type EligibilityStatus =
 
 export type GovLifecycleStatus =
   | 'Active'
+  | 'Admit Card'
+  | 'Interview Scheduled'
   | 'Deadline Approaching'
   | 'Upcoming'
   | 'Exam Scheduled'
@@ -244,8 +248,10 @@ export interface TopicMastery {
   topic: string;
   attempted: number;
   correct: number;
+  accuracyPct?: number;
   avgTimeSec: number;
   masteryScore: number;
+  needsRevision?: boolean;
   lastRevised: string;
 }
 
@@ -253,7 +259,7 @@ export interface QuizQuestion {
   id: string;
   topic: string;
   subject: string;
-  sourceLabel: 'AI Practice' | 'Verified PYQ Reference';
+  sourceLabel: 'AI-Generated Practice' | 'Verified PYQ';
   sourceNote: string;
   difficulty: 'Easy' | 'Medium' | 'Hard';
   question: string;

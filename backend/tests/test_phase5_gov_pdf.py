@@ -225,3 +225,43 @@ def test_scheduled_discovery_protects_adzuna_quota(client: TestClient):
         )
     assert report["sources"][0]["status"] == "skipped_quota_protection"
     assert report["sources"][0]["fetched"] == 0
+
+
+def test_gov_title_cleanup_and_lifecycle_auto_tagging(client: TestClient):
+    from app.engines.normalizer import clean_job_title, infer_gov_lifecycle_status
+
+    assert clean_job_title("ISRO Scientist SC Recruitment - Read More") == "ISRO Scientist SC Recruitment"
+    assert clean_job_title("NIC Programmer Vacancy View Details...") == "NIC Programmer Vacancy"
+
+    assert infer_gov_lifecycle_status("IBPS SO IT Officer Result 2026 Declared") == "Result Announced"
+    assert infer_gov_lifecycle_status("RSSB Computer Instructor Admit Card Download") == "Admit Card"
+    assert infer_gov_lifecycle_status("ISRO Technical Assistant Interview Schedule") == "Interview Scheduled"
+
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+    created = client.post(
+        "/api/v1/jobs",
+        json={
+            "title": "ISRO Scientist SC Interview Schedule Read More",
+            "company": "ISRO",
+            "organization": "ISRO",
+            "sector": "Government",
+            "category": "Scientific & Technical",
+            "workMode": "Onsite",
+            "city": "Bengaluru",
+            "state": "Karnataka",
+            "salaryLabel": "Pay Level 10",
+            "fresherEligible": True,
+            "degreeRequirements": ["MCA"],
+            "requiredSkills": ["C++", "Python"],
+            "description": "Official ISRO interview schedule notice.",
+            "source": "ISRO Careers",
+            "sourceUrl": "https://www.isro.gov.in/Careers.html",
+            "officialApplyUrl": "https://www.isro.gov.in/Careers.html",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    body = created.json()
+    assert body["title"] == "ISRO Scientist SC Interview Schedule"
+    assert body["govMeta"]["lifecycleStatus"] == "Interview Scheduled"

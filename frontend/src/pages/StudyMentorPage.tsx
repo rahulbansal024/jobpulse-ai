@@ -1,11 +1,18 @@
-import React, { useState } from 'react';
-import { Bot, Languages, Send, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bot, Languages, Plus, Send, Sparkles } from 'lucide-react';
 import { MentorMode, TopicMastery } from '../types';
 import { ProvenanceBadge } from '../components/common/ProvenanceBadge';
 import { apiClient } from '../services/api';
 
 interface StudyMentorPageProps {
   topicMastery: TopicMastery[];
+}
+
+interface MentorMessage {
+  id: string;
+  role: 'user' | 'mentor';
+  text: string;
+  meta?: string;
 }
 
 const MODES: { id: MentorMode; desc: string }[] = [
@@ -18,37 +25,95 @@ const MODES: { id: MentorMode; desc: string }[] = [
   { id: 'Coding', desc: 'Algorithmic & SQL problem solving with hints' },
 ];
 
+const INITIAL_WELCOME: MentorMessage = {
+  id: 'm-1',
+  role: 'mentor',
+  text: 'Welcome to Study Mentor! Pick a mode above and choose English, Hindi, or Hinglish. Replies are grounded in your profile skills, weakest tracked topics, and active target jobs.',
+};
+
 export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
   topicMastery,
 }) => {
   const [mode, setMode] = useState<MentorMode>('Learn');
   const [language, setLanguage] = useState<'English' | 'Hindi' | 'Hinglish'>('English');
   const [prompt, setPrompt] = useState('');
-  const [messages, setMessages] = useState<
-    { id: string; role: 'user' | 'mentor'; text: string }[]
-  >([
-    {
-      id: 'm-1',
-      role: 'mentor',
-      text: 'Welcome to Study Mentor! Pick a mode above. Right now your lowest mastery topic is IPv4 Subnetting & OSI (50%) — want a quick step-by-step breakdown or practice quiz?',
-    },
-  ]);
+  const [sending, setSending] = useState(false);
+  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const [sessions, setSessions] = useState<
+    Array<{ id: string; mode: string; title: string; messageCount: number }>
+  >([]);
+  const [contextNote, setContextNote] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MentorMessage[]>([INITIAL_WELCOME]);
 
   const weakest = [...topicMastery].sort((a, b) => a.masteryScore - b.masteryScore)[0];
 
+  const loadSession = async (id: string) => {
+    const detail = await apiClient.fetchMentorSession(id);
+    if (!detail) return;
+    setSessionId(detail.id);
+    if (MODES.some((m) => m.id === detail.mode)) {
+      setMode(detail.mode as MentorMode);
+    }
+    setMessages(
+      detail.messages.map((m, idx) => ({
+        id: `${detail.id}-${idx}`,
+        role: m.role === 'user' ? 'user' : 'mentor',
+        text: m.text,
+        meta: m.mode && m.language ? `${m.mode} · ${m.language}` : undefined,
+      }))
+    );
+  };
+
+  useEffect(() => {
+    let active = true;
+    apiClient.fetchMentorSessions().then((list) => {
+      if (!active || !list) return;
+      setSessions(list);
+      if (list.length > 0 && !sessionId) {
+        loadSession(list[0].id);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const sendPrompt = async (customText?: string) => {
     const q = (customText ?? prompt).trim();
-    if (!q) return;
+    if (!q || sending) return;
     if (!customText) setPrompt('');
 
     const userMsgId = `u-${Date.now()}`;
-    setMessages((prev) => [...prev, { id: userMsgId, role: 'user', text: q }]);
+    setMessages((prev) => [
+      ...prev,
+      { id: userMsgId, role: 'user', text: q, meta: `${mode} · ${language}` },
+    ]);
+    setSending(true);
 
-    const remote = await apiClient.sendMentorChat(mode, language, q);
+    const remote = await apiClient.sendMentorChat(mode, language, q, sessionId);
+    setSending(false);
     if (remote) {
+      if (remote.sessionId) {
+        setSessionId(remote.sessionId);
+        apiClient.fetchMentorSessions().then((list) => {
+          if (list) setSessions(list);
+        });
+      }
+      if (remote.contextUsed) {
+        setContextNote(
+          `Grounded in ${remote.contextUsed.skillsCount} skills · Weak focus: ${
+            remote.contextUsed.weakTopics[0] ?? 'None'
+          } · Engine: ${remote.provider}`
+        );
+      }
       setMessages((prev) => [
         ...prev,
-        { id: `a-${Date.now() + 1}`, role: 'mentor', text: remote.reply },
+        {
+          id: `a-${Date.now() + 1}`,
+          role: 'mentor',
+          text: remote.reply,
+          meta: `${remote.mode ?? mode} · ${remote.language ?? language} · ${remote.provider}`,
+        },
       ]);
       return;
     }
@@ -64,11 +129,11 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
     } else if (mode === 'Weakness') {
       response = `[Weakness Mode] Targeting "${weakest?.topic ?? 'IPv4 Subnetting'}" (${weakest?.masteryScore ?? 50}% mastery). Practice drill: Calculate the broadcast address of 192.168.10.64/26.`;
     } else if (mode === 'Interview') {
-      response = `[Interview Mode · AI Practice] Technical Prompt: Walk me through how you cleaned missing/duplicate order rows in your Restaurant Analytics project.`;
+      response = `[Interview Mode · AI-Generated Practice] Technical Prompt: Walk me through how you cleaned missing/duplicate order rows in your Restaurant Analytics project.`;
     } else if (mode === 'Coding') {
-      response = `[Coding Mode · AI Practice] SQL Challenge: Write a query to find the top 2 highest-selling menu items per category using DENSE_RANK().`;
+      response = `[Coding Mode · AI-Generated Practice] SQL Challenge: Write a query to find the top 2 highest-selling menu items per category using DENSE_RANK().`;
     } else {
-      response = `[${mode} Mode · AI Practice] Generated focused prompt for "${q}". AI practice questions are never presented as official previous-year papers.`;
+      response = `[${mode} Mode · AI-Generated Practice] Generated focused prompt for "${q}". AI practice questions are never presented as official previous-year papers.`;
     }
 
     setMessages((prev) => [
@@ -86,14 +151,43 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
             <h1 className="text-lg font-bold text-slate-900 dark:text-white">
               AI Study Mentor
             </h1>
-            <ProvenanceBadge tag="AI Practice" />
+            <ProvenanceBadge tag="AI-Generated Practice" />
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             7 specialized mentoring modes with adaptive weakness tracking.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {sessions.length > 0 && (
+            <select
+              value={sessionId ?? ''}
+              onChange={(e) => {
+                if (e.target.value) loadSession(e.target.value);
+              }}
+              aria-label="Mentor Session History"
+              className="max-w-[200px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="">Recent Sessions ({sessions.length})</option>
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title} ({s.messageCount})
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setSessionId(undefined);
+              setContextNote(null);
+              setMessages([INITIAL_WELCOME]);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Chat
+          </button>
           <Languages className="h-4 w-4 text-slate-400" />
           <select
             value={language}
@@ -130,6 +224,11 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Conversation Area */}
         <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-card lg:col-span-8 dark:border-slate-800 dark:bg-slate-900">
+          {contextNote && (
+            <div className="mb-2 rounded-lg bg-slate-50 px-2.5 py-1 text-[11px] text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+              {contextNote}
+            </div>
+          )}
           <div className="max-h-[360px] space-y-3 overflow-y-auto pr-1">
             {messages.map((m) => (
               <div
@@ -137,16 +236,26 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
                 className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                  className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
                     m.role === 'user'
                       ? 'bg-brand-600 text-white'
                       : 'border border-slate-100 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-200'
                   }`}
                 >
+                  {m.meta && (
+                    <div className="mb-1 text-[10px] font-semibold opacity-75">
+                      {m.meta}
+                    </div>
+                  )}
                   {m.text}
                 </div>
               </div>
             ))}
+            {sending && (
+              <div className="text-[11px] italic text-slate-400">
+                Mentor is thinking ({mode} · {language})...
+              </div>
+            )}
           </div>
 
           <div className="mt-4 space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
@@ -220,7 +329,7 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  {tm.correct}/{tm.attempted} correct · Avg {tm.avgTimeSec}s · Revised {tm.lastRevised}
+                  {tm.correct}/{tm.attempted} ({tm.accuracyPct ?? Math.round((tm.correct / Math.max(tm.attempted, 1)) * 100)}%) · Avg {tm.avgTimeSec}s · Revised {tm.lastRevised}
                 </p>
               </div>
             ))}

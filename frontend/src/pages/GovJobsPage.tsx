@@ -123,6 +123,9 @@ export const GovJobsPage: React.FC<GovJobsPageProps> = ({
         >
           <option value="All">All Statuses</option>
           <option value="Active">Active</option>
+          <option value="Admit Card">Admit Card</option>
+          <option value="Interview Scheduled">Interview Scheduled</option>
+          <option value="Result Announced">Result Announced</option>
           <option value="Deadline Approaching">Deadline Approaching</option>
           <option value="Upcoming">Upcoming</option>
           <option value="Exam Scheduled">Exam Scheduled</option>
@@ -148,13 +151,25 @@ export const GovJobsPage: React.FC<GovJobsPageProps> = ({
                     </h2>
                     <ProvenanceBadge tag={job.provenance} />
                     {job.govMeta && (
-                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          job.govMeta.lifecycleStatus === 'Result Announced'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : job.govMeta.lifecycleStatus === 'Admit Card'
+                              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                              : job.govMeta.lifecycleStatus === 'Interview Scheduled'
+                                ? 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300'
+                                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
                         {job.govMeta.lifecycleStatus}
                       </span>
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    {job.organization} · {job.govMeta?.payLevel} · Vacancies (Sample): {job.govMeta?.vacancyCount ?? 'Check PDF'}
+                    {job.organization} · {job.govMeta?.payLevel ?? 'Check Official PDF'} ·{' '}
+                    {job.provenance === 'Sample Data' ? 'Vacancies (Sample):' : 'Vacancies:'}{' '}
+                    {job.govMeta?.vacancyCount ?? 'Check PDF'}
                   </p>
                 </div>
 

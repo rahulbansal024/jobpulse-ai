@@ -5,13 +5,14 @@ from sqlalchemy.orm import Session
 from app.engines.dedup import find_duplicate_job, merge_job_record
 from app.engines.normalizer import expand_search_keywords, normalize_raw_job
 from app.engines.trust import evaluate_job_trust
-from app.models.job import Job, JobSkill, JobSource
+from app.models.job import GovNotification, Job, JobSkill, JobSource
 from app.providers.sources import ALL_SOURCES, BaseJobSource
 
 
 def upsert_normalized_job(db: Session, raw: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize, score trust, deduplicate, and insert or merge a job record."""
     normalized = normalize_raw_job(raw)
+    lifecycle_status = normalized.pop("lifecycle_status", "Active")
     risk_level, indicators = evaluate_job_trust(normalized)
     normalized["trust_risk_level"] = risk_level
     normalized["trust_indicators"] = indicators
@@ -30,8 +31,21 @@ def upsert_normalized_job(db: Session, raw: Dict[str, Any]) -> Dict[str, Any]:
     existing = find_duplicate_job(db, normalized)
     if existing:
         merge_job_record(existing, normalized)
+        existing.title = normalized["title"]
+        existing.normalized_title = normalized["normalized_title"]
         existing.trust_risk_level = risk_level
         existing.trust_indicators = indicators
+        if existing.sector in ("Government", "Banking", "PSU"):
+            if existing.gov_notification:
+                existing.gov_notification.lifecycle_status = lifecycle_status
+            else:
+                db.add(
+                    GovNotification(
+                        job_id=existing.id,
+                        pay_level="Check Official PDF",
+                        lifecycle_status=lifecycle_status,
+                    )
+                )
         db.flush()
         return {"action": "merged", "job": existing}
 
@@ -41,6 +55,15 @@ def upsert_normalized_job(db: Session, raw: Dict[str, Any]) -> Dict[str, Any]:
     )
     db.add(job)
     db.flush()
+
+    if job.sector in ("Government", "Banking", "PSU"):
+        db.add(
+            GovNotification(
+                job_id=job.id,
+                pay_level="Check Official PDF",
+                lifecycle_status=lifecycle_status,
+            )
+        )
 
     for sk in normalized.get("required_skills", []):
         db.add(

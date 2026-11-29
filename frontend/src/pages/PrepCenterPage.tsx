@@ -17,6 +17,19 @@ import {
   UserProfile,
 } from '../types';
 import { ProvenanceBadge } from '../components/common/ProvenanceBadge';
+import { apiClient } from '../services/api';
+
+interface QuizFeedbackSummary {
+  weakTopics: string[];
+  suggestedRevisionTasks?: Array<{
+    id: string;
+    title: string;
+    subject: string;
+    scheduledDate: string;
+    durationMins: number;
+    reason: string;
+  }>;
+}
 
 interface PrepCenterPageProps {
   jobs: JobRecord[];
@@ -27,7 +40,10 @@ interface PrepCenterPageProps {
   onToggleTask: (id: string) => void;
   onAddTask: (task: StudyTask) => void;
   onGeneratePlan?: (jobId: string) => Promise<boolean>;
-  onSubmitQuiz?: (answers: Record<string, number>) => Promise<void>;
+  onSubmitQuiz?: (
+    answers: Record<string, number>,
+    responseTimes?: Record<string, number>
+  ) => Promise<QuizFeedbackSummary | null>;
 }
 
 export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
@@ -57,9 +73,35 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
 
   // Mock quiz runner state
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [responseTimes, setResponseTimes] = useState<Record<string, number>>({});
+  const [lastInteractionMs, setLastInteractionMs] = useState<number>(() => Date.now());
   const [submittedQuiz, setSubmittedQuiz] = useState(false);
+  const [quizFeedback, setQuizFeedback] = useState<QuizFeedbackSummary | null>(null);
+  const [jobPrepData, setJobPrepData] = useState<{
+    prepType: string;
+    syllabusSections: Array<{ subject: string; topics: string[]; provenance: string }>;
+  } | null>(null);
 
   const selectedTarget = jobs.find((j) => j.id === selectedTargetId) ?? jobs[0];
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedTarget || selectedTarget.id.startsWith('job-')) {
+      setJobPrepData(null);
+      return;
+    }
+    apiClient.fetchJobPrep(selectedTarget.id).then((res) => {
+      if (active && res) {
+        setJobPrepData({
+          prepType: res.prepType,
+          syllabusSections: res.syllabusSections,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedTarget?.id]);
 
   const handleCreateTask = (e: React.FormEvent) => {
     e.preventDefault();
@@ -264,8 +306,13 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
                 {selectedTarget.title} — Syllabus Breakdown
               </h2>
               <p className="text-xs text-slate-500">
+                {jobPrepData?.prepType
+                  ? `${jobPrepData.prepType} · `
+                  : selectedTarget.sector === 'Private'
+                    ? 'Skill-Based Preparation · '
+                    : 'Exam-Based Preparation · '}
                 {selectedTarget.sector === 'Private'
-                  ? 'Skill-based preparation roadmap (Private Sector)'
+                  ? 'Role skills & interview readiness (Private Sector)'
                   : `Exam stages: ${selectedTarget.govMeta?.examStages.join(' · ') ?? 'Check Official PDF'}`}
               </p>
             </div>
@@ -275,30 +322,41 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-            {(selectedTarget.syllabusTopics ?? [
-              {
-                subject: 'Required Skills',
-                topics: selectedTarget.requiredSkills,
-                isEstimated: true,
-              },
-              {
-                subject: 'Preferred Skills',
-                topics: selectedTarget.preferredSkills.length
-                  ? selectedTarget.preferredSkills
-                  : ['Project Portfolio & System Design'],
-                isEstimated: true,
-              },
-            ]).map((sec) => (
+            {(jobPrepData?.syllabusSections
+              ? jobPrepData.syllabusSections.map((s) => ({
+                  subject: s.subject,
+                  topics: s.topics,
+                  label: s.provenance,
+                }))
+              : (selectedTarget.syllabusTopics ?? [
+                  {
+                    subject: 'Required Skills',
+                    topics: selectedTarget.requiredSkills,
+                    isEstimated: true,
+                  },
+                  {
+                    subject: 'Preferred Skills',
+                    topics: selectedTarget.preferredSkills.length
+                      ? selectedTarget.preferredSkills
+                      : ['Project Portfolio & System Design'],
+                    isEstimated: true,
+                  },
+                ]).map((s) => ({
+                  subject: s.subject,
+                  topics: s.topics,
+                  label: s.isEstimated ? 'Estimated Preparation Syllabus' : 'Official Syllabus Ref',
+                }))
+            ).map((sec) => (
               <div
                 key={sec.subject}
                 className="rounded-xl border border-slate-100 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/50"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-slate-900 dark:text-white">
                     {sec.subject}
                   </h3>
                   <span className="text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                    {sec.isEstimated ? 'Estimated Prep Syllabus' : 'Official Syllabus Ref'}
+                    {sec.label}
                   </span>
                 </div>
                 <ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
@@ -365,10 +423,10 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   Timed Topic Practice Set
                 </h2>
-                <ProvenanceBadge tag="AI Practice" />
+                <ProvenanceBadge tag="AI-Generated Practice" />
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Questions are AI-generated practice items for skill reinforcement—never represented as official previous-year questions.
+                Each question clearly marks AI-Generated Practice vs. Verified PYQ — practice items never claim to be official previous-year papers.
               </p>
             </div>
             {submittedQuiz && (
@@ -381,6 +439,9 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
                   type="button"
                   onClick={() => {
                     setAnswers({});
+                    setResponseTimes({});
+                    setLastInteractionMs(Date.now());
+                    setQuizFeedback(null);
                     setSubmittedQuiz(false);
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
@@ -391,6 +452,23 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
               </div>
             )}
           </div>
+
+          {submittedQuiz && quizFeedback && quizFeedback.weakTopics.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+              <p className="font-bold text-amber-900 dark:text-amber-200">
+                Adaptive Weak Topic Alert: {quizFeedback.weakTopics.join(', ')}
+              </p>
+              {quizFeedback.suggestedRevisionTasks && quizFeedback.suggestedRevisionTasks.length > 0 && (
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-amber-800 dark:text-amber-300">
+                  {quizFeedback.suggestedRevisionTasks.map((st) => (
+                    <li key={st.id}>
+                      Added to AI Study Planner: <strong>{st.title}</strong> ({st.durationMins}m · {st.reason})
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           <div className="space-y-3">
             {questions.map((q, idx) => (
@@ -430,9 +508,16 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
                         key={opt}
                         type="button"
                         disabled={submittedQuiz}
-                        onClick={() =>
-                          setAnswers((prev) => ({ ...prev, [q.id]: oIdx }))
-                        }
+                        onClick={() => {
+                          const now = Date.now();
+                          const elapsedSec = Math.max(5, Math.min(300, Math.round((now - lastInteractionMs) / 1000)));
+                          setLastInteractionMs(now);
+                          setResponseTimes((prev) => ({
+                            ...prev,
+                            [q.id]: prev[q.id] ?? elapsedSec,
+                          }));
+                          setAnswers((prev) => ({ ...prev, [q.id]: oIdx }));
+                        }}
                         className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${cls}`}
                       >
                         {opt}
@@ -454,7 +539,10 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
               type="button"
               onClick={async () => {
                 setSubmittedQuiz(true);
-                if (onSubmitQuiz) await onSubmitQuiz(answers);
+                if (onSubmitQuiz) {
+                  const res = await onSubmitQuiz(answers, responseTimes);
+                  if (res) setQuizFeedback(res);
+                }
               }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700"
             >

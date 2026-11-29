@@ -11,7 +11,12 @@ from app.engines.interview import (
     evaluate_interview_answer,
     generate_interview_pack,
 )
-from app.engines.mentor_copilot import run_copilot_query, run_study_mentor
+from app.engines.mentor_copilot import (
+    get_mentor_session,
+    list_mentor_sessions,
+    run_copilot_query,
+    run_study_mentor,
+)
 from app.engines.resume_studio import (
     analyze_resume_against_job,
     export_markdown_to_docx_bytes,
@@ -28,6 +33,7 @@ class MentorChatRequest(BaseModel):
     mode: str = "Learn"
     language: str = "English"
     message: str = Field(..., min_length=1, max_length=1000)
+    sessionId: Optional[str] = None
 
 
 class CopilotChatRequest(BaseModel):
@@ -75,7 +81,28 @@ def mentor_chat(
         mode=payload.mode,
         language=payload.language,
         message=payload.message,
+        session_id=payload.sessionId,
     )
+
+
+@router.get("/mentor/sessions")
+def mentor_sessions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return {"sessions": list_mentor_sessions(db, current_user.id)}
+
+
+@router.get("/mentor/sessions/{session_id}")
+def mentor_session_detail(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    detail = get_mentor_session(db, current_user.id, session_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Mentor session not found.")
+    return detail
 
 
 @router.post("/copilot/chat")

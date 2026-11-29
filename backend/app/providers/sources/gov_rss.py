@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from app.engines.normalizer import clean_job_title, infer_gov_lifecycle_status
 from app.providers.sources.base import BaseJobSource, SourceFetchResult
 
 # Official Indian central, banking, technical, and Rajasthan recruitment portals
@@ -43,12 +44,13 @@ def _parse_xml_feed(xml_text: str, label: str, org: str, category: str, base_url
     items: List[Dict] = []
     root = ET.fromstring(xml_text)
     for item in root.findall(".//item")[: limit * 2]:
-        title = _clean_text(item.findtext("title") or "")
+        title = clean_job_title(_clean_text(item.findtext("title") or ""))
         link = (item.findtext("link") or base_url).strip()
         desc = _clean_text(item.findtext("description") or "")
         pub = (item.findtext("pubDate") or "").strip()
         if query and query.lower() not in f"{title} {desc}".lower():
             continue
+        lifecycle_status = infer_gov_lifecycle_status(title, desc)
         items.append(
             {
                 "external_id": link,
@@ -66,6 +68,7 @@ def _parse_xml_feed(xml_text: str, label: str, org: str, category: str, base_url
                 "official_apply_url": link,
                 "official_notification_url": link,
                 "posted_date": pub,
+                "lifecycle_status": lifecycle_status,
                 "provenance": "Official Portal Ref",
             }
         )
@@ -93,8 +96,8 @@ def _parse_public_html_notices(
     q_tokens = [t for t in (query or "").lower().split() if len(t) >= 3]
 
     for href, inner in anchors:
-        clean_title = _clean_text(inner)
-        if len(clean_title) < 12 or len(clean_title) > 200:
+        clean_title = clean_job_title(_clean_text(inner))
+        if len(clean_title) < 12 or len(clean_title) > 200 or clean_title == "Untitled Role":
             continue
         if NOISE_LINK_RE.search(clean_title):
             continue
@@ -111,6 +114,7 @@ def _parse_public_html_notices(
             if not any(tok in f"{clean_title} {category}".lower() for tok in q_tokens):
                 continue
 
+        lifecycle_status = infer_gov_lifecycle_status(clean_title)
         items.append(
             {
                 "external_id": abs_url[:150],
@@ -129,6 +133,7 @@ def _parse_public_html_notices(
                 "source_url": abs_url,
                 "official_apply_url": abs_url,
                 "official_notification_url": abs_url,
+                "lifecycle_status": lifecycle_status,
                 "provenance": "Official Portal Ref",
             }
         )

@@ -449,7 +449,7 @@ def seed_initial_data(db: Session) -> None:
                 QuizQuestionRecord(
                     topic="SQL Window Functions",
                     subject="SQL & DBMS",
-                    source_label="AI Practice",
+                    source_label="AI-Generated Practice",
                     source_note="AI-generated practice question (not an official PYQ).",
                     difficulty="Medium",
                     question_text="Which SQL window function assigns the same rank to tied rows without leaving gaps?",
@@ -460,7 +460,7 @@ def seed_initial_data(db: Session) -> None:
                 QuizQuestionRecord(
                     topic="Normalization & Keys",
                     subject="CS Core (IBPS SO / NIC)",
-                    source_label="AI Practice",
+                    source_label="AI-Generated Practice",
                     source_note="AI-generated practice question for IT Officer DBMS revision.",
                     difficulty="Medium",
                     question_text="A relation is in 3NF and every determinant in non-trivial X -> Y is a superkey. Which normal form is satisfied?",
@@ -471,7 +471,7 @@ def seed_initial_data(db: Session) -> None:
                 QuizQuestionRecord(
                     topic="IPv4 Subnetting & OSI",
                     subject="Computer Networks",
-                    source_label="AI Practice",
+                    source_label="AI-Generated Practice",
                     source_note="AI-generated practice question for NIC / IBPS networking.",
                     difficulty="Medium",
                     question_text="How many usable host IP addresses exist in an IPv4 /26 subnet?",
@@ -482,7 +482,7 @@ def seed_initial_data(db: Session) -> None:
                 QuizQuestionRecord(
                     topic="Model Evaluation Metrics",
                     subject="AI & Data Science",
-                    source_label="AI Practice",
+                    source_label="AI-Generated Practice",
                     source_note="AI-generated practice question for ML Intern interviews.",
                     difficulty="Easy",
                     question_text="On an imbalanced fraud dataset (1% positives), which metric is most informative alongside Recall?",

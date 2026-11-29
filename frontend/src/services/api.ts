@@ -281,14 +281,53 @@ class ApiClient {
     }
   }
 
-  async submitQuiz(answers: Record<string, number>, title = 'Practice Set'): Promise<boolean> {
-    if (!(await this.ensureDemoAuth())) return false;
-    const res = await fetch(`${API_BASE}/quizzes/submit`, {
-      method: 'POST',
-      headers: this.headers(),
-      body: JSON.stringify({ title, answers }),
-    });
-    return res.ok;
+  async fetchJobPrep(jobId: string): Promise<{
+    jobId: string;
+    title: string;
+    prepType: string;
+    syllabusSections: Array<{ subject: string; topics: string[]; provenance: string }>;
+    recommendedResources: ResourceItem[];
+  } | null> {
+    try {
+      const res = await fetch(`${API_BASE}/prep/${jobId}`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async submitQuiz(
+    answers: Record<string, number>,
+    title = 'Practice Set',
+    responseTimes?: Record<string, number>
+  ): Promise<{
+    attemptId: string;
+    totalQuestions: number;
+    correctCount: number;
+    accuracyPct: number;
+    weakTopics: string[];
+    suggestedRevisionTasks?: Array<{
+      id: string;
+      title: string;
+      subject: string;
+      scheduledDate: string;
+      durationMins: number;
+      reason: string;
+    }>;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/quizzes/submit`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ title, answers, responseTimes }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
   }
 
   async fetchTopicMastery(): Promise<TopicMastery[] | null> {
@@ -298,14 +337,60 @@ class ApiClient {
     return res.json();
   }
 
-  async sendMentorChat(mode: string, language: string, message: string): Promise<{ reply: string; provider: string } | null> {
+  async sendMentorChat(
+    mode: string,
+    language: string,
+    message: string,
+    sessionId?: string
+  ): Promise<{
+    sessionId?: string;
+    mode?: string;
+    language?: string;
+    reply: string;
+    provider: string;
+    contextUsed?: { weakTopics: string[]; targetJobs: string[]; skillsCount: number };
+  } | null> {
     if (!(await this.ensureDemoAuth())) return null;
     try {
       const res = await fetch(`${API_BASE}/mentor/chat`, {
         method: 'POST',
         headers: this.headers(),
-        body: JSON.stringify({ mode, language, message }),
+        body: JSON.stringify({ mode, language, message, sessionId }),
       });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchMentorSessions(): Promise<Array<{
+    id: string;
+    mode: string;
+    title: string;
+    messageCount: number;
+    updatedAt: string;
+  }> | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/mentor/sessions`, { headers: this.headers() });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data.sessions ?? [];
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchMentorSession(sessionId: string): Promise<{
+    id: string;
+    mode: string;
+    title: string;
+    messages: Array<{ role: 'user' | 'assistant'; text: string; mode?: string; language?: string }>;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/mentor/sessions/${sessionId}`, { headers: this.headers() });
       if (!res.ok) return null;
       return res.json();
     } catch {

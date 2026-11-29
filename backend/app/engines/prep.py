@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -30,12 +30,25 @@ def build_job_syllabus_and_resources(db: Session, job: Job) -> Dict[str, Any]:
             {
                 "subject": "Core Technical / Professional Knowledge",
                 "topics": skills or ["DBMS", "SQL", "Computer Networks", "Operating Systems"],
-                "provenance": "Estimated Prep Syllabus (Verify official notification PDF annexure)",
+                "provenance": "Estimated Preparation Syllabus (Verify official notification PDF annexure)",
             },
             {
                 "subject": "Exam Stages",
                 "topics": stages or ["Written Examination", "Interview"],
-                "provenance": "Official Portal Ref" if stages else "Estimated Prep Syllabus",
+                "provenance": "Official Portal Ref" if stages else "Estimated Preparation Syllabus",
+            },
+        ]
+    elif is_gov:
+        syllabus_sections = [
+            {
+                "subject": "CS Core & Technical Paper (Estimated)",
+                "topics": skills or ["DBMS", "SQL", "Computer Networks", "Operating Systems", "Data Structures"],
+                "provenance": "Estimated Preparation Syllabus (Verify official notification PDF annexure)",
+            },
+            {
+                "subject": "Aptitude, Reasoning & Exam Stages (Estimated)",
+                "topics": ["Quantitative Aptitude", "Logical Reasoning", "Technical Screening / Interview"],
+                "provenance": "Estimated Preparation Syllabus",
             },
         ]
     else:
@@ -43,12 +56,12 @@ def build_job_syllabus_and_resources(db: Session, job: Job) -> Dict[str, Any]:
             {
                 "subject": "Mandatory Role Skills",
                 "topics": list(job.required_skills or ["Python", "SQL"]),
-                "provenance": "Skill-Based JD Prep (Private Sector)",
+                "provenance": "Skill-Based JD Prep (Private Sector)" if job.required_skills else "Estimated Preparation Syllabus (Private Role)",
             },
             {
                 "subject": "Preferred & Portfolio Differentiators",
                 "topics": list(job.preferred_skills or ["End-to-end Project & Interview Defense"]),
-                "provenance": "Skill-Based JD Prep (Private Sector)",
+                "provenance": "Skill-Based JD Prep (Private Sector)" if job.preferred_skills else "Estimated Preparation Syllabus (Interview Focus)",
             },
         ]
 
@@ -114,14 +127,19 @@ def generate_study_plan_for_job(
     ]
     priority_topics = list(dict.fromkeys(priority_topics))[:5] or ["Core Technical Revision", "Mock Practice"]
 
+    is_gov = job.sector in ("Government", "Banking", "PSU")
+    prep_type = "Exam-Based Preparation" if is_gov else "Skill-Based Preparation"
+
     today = datetime.now(timezone.utc).date()
     plan = StudyPlan(
         user_id=user_id,
         job_id=job.id,
-        title=f"Prep Plan: {job.title}",
+        title=f"Prep Plan ({prep_type}): {job.title}",
         target_date=job.deadline_date or (today + timedelta(days=14)).isoformat(),
         daily_hours=hours,
         roadmap_json={
+            "prepType": prep_type,
+            "syllabusLabel": "Estimated Preparation Syllabus" if is_gov else "Skill-Based JD Roadmap",
             "priorityTopics": priority_topics,
             "weakFocus": weak_topics,
             "skillGaps": missing_skills,
@@ -162,21 +180,36 @@ def generate_study_plan_for_job(
     }
 
 
+def _normalize_question_label(raw_label: str) -> str:
+    if raw_label == "Verified PYQ Reference" or raw_label == "Verified PYQ":
+        return "Verified PYQ"
+    return "AI-Generated Practice"
+
+
 def grade_quiz_submission(
     db: Session,
     user_id: str,
     answers: Dict[str, int],
     title: str = "Practice Set",
+    response_times: Optional[Dict[str, int]] = None,
 ) -> Dict[str, Any]:
-    """Grade quiz answers, persist QuizAttemptRecord, and adaptively update TopicMasteryRecord."""
+    """Grade quiz answers, persist QuizAttemptRecord, update TopicMasteryRecord & auto-suggest revision tasks."""
     if not answers:
-        return {"totalQuestions": 0, "correctCount": 0, "accuracyPct": 0.0, "weakTopics": [], "results": []}
+        return {
+            "totalQuestions": 0,
+            "correctCount": 0,
+            "accuracyPct": 0.0,
+            "weakTopics": [],
+            "suggestedRevisionTasks": [],
+            "results": [],
+        }
 
     questions = db.query(QuizQuestionRecord).filter(QuizQuestionRecord.id.in_(list(answers.keys()))).all()
     q_map = {q.id: q for q in questions}
 
     correct_count = 0
     weak_topics: List[str] = []
+    topic_meta: Dict[str, Dict[str, Any]] = {}
     results = []
     today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -189,6 +222,12 @@ def grade_quiz_submission(
             correct_count += 1
         elif q.topic not in weak_topics:
             weak_topics.append(q.topic)
+
+        raw_sec = (response_times or {}).get(q_id, 45)
+        try:
+            resp_sec = max(5, min(600, int(raw_sec)))
+        except (TypeError, ValueError):
+            resp_sec = 45
 
         # Update adaptive TopicMasteryRecord
         tm = (
@@ -203,16 +242,34 @@ def grade_quiz_submission(
                 topic=q.topic,
                 attempted=0,
                 correct=0,
-                avg_time_sec=45,
+                avg_time_sec=resp_sec,
                 mastery_score=0,
                 last_revised=today_iso,
             )
             db.add(tm)
-        tm.attempted += 1
+
+        prev_attempted = tm.attempted or 0
+        if prev_attempted == 0:
+            tm.avg_time_sec = resp_sec
+        else:
+            tm.avg_time_sec = round(((tm.avg_time_sec * prev_attempted) + resp_sec) / (prev_attempted + 1))
+
+        tm.attempted = prev_attempted + 1
         if is_correct:
             tm.correct += 1
-        tm.mastery_score = round((tm.correct / max(tm.attempted, 1)) * 100)
+        accuracy_pct = round((tm.correct / max(tm.attempted, 1)) * 100, 1)
+        tm.mastery_score = round(accuracy_pct)
         tm.last_revised = today_iso
+
+        if tm.mastery_score < 65 and q.topic not in weak_topics:
+            weak_topics.append(q.topic)
+
+        topic_meta[q.topic] = {
+            "subject": tm.subject,
+            "masteryScore": tm.mastery_score,
+            "accuracyPct": accuracy_pct,
+            "avgTimeSec": tm.avg_time_sec,
+        }
 
         results.append(
             {
@@ -221,8 +278,53 @@ def grade_quiz_submission(
                 "chosenIndex": chosen_idx,
                 "correctIndex": q.correct_index,
                 "isCorrect": is_correct,
+                "responseTimeSec": resp_sec,
                 "explanation": q.explanation,
-                "sourceLabel": q.source_label,
+                "sourceLabel": _normalize_question_label(q.source_label),
+            }
+        )
+
+    # Auto-create adaptive revision StudyTasks for weak topics if not already scheduled
+    suggested_tasks: List[Dict[str, Any]] = []
+    for topic in weak_topics:
+        meta = topic_meta.get(topic, {})
+        existing_task = (
+            db.query(StudyTask)
+            .filter(
+                StudyTask.user_id == user_id,
+                StudyTask.completed.is_(False),
+                StudyTask.title.ilike(f"%{topic}%"),
+            )
+            .first()
+        )
+        if not existing_task:
+            task = StudyTask(
+                user_id=user_id,
+                title=f"Adaptive Revision: {topic}",
+                subject=meta.get("subject", "Adaptive Revision"),
+                target_job_or_exam="Weak Topic Revision Loop",
+                scheduled_date=today_iso,
+                duration_mins=45,
+                completed=False,
+                notes=(
+                    f"Auto-flagged from quiz performance ({meta.get('masteryScore', 0)}% mastery, "
+                    f"avg {meta.get('avgTimeSec', 45)}s/question)."
+                ),
+            )
+            db.add(task)
+            db.flush()
+            existing_task = task
+
+        suggested_tasks.append(
+            {
+                "id": existing_task.id,
+                "title": existing_task.title,
+                "subject": existing_task.subject,
+                "scheduledDate": existing_task.scheduled_date,
+                "durationMins": existing_task.duration_mins,
+                "reason": (
+                    f"{meta.get('masteryScore', 0)}% mastery · avg {meta.get('avgTimeSec', 45)}s/q"
+                ),
             }
         )
 
@@ -245,5 +347,6 @@ def grade_quiz_submission(
         "correctCount": correct_count,
         "accuracyPct": accuracy,
         "weakTopics": weak_topics,
+        "suggestedRevisionTasks": suggested_tasks,
         "results": results,
     }

@@ -90,7 +90,7 @@ class QuizQuestionRecord(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     topic: Mapped[str] = mapped_column(String(150), index=True, nullable=False)
     subject: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
-    source_label: Mapped[str] = mapped_column(String(60), default="AI Practice")
+    source_label: Mapped[str] = mapped_column(String(60), default="AI-Generated Practice")
     source_note: Mapped[str] = mapped_column(String(300), default="")
     difficulty: Mapped[str] = mapped_column(String(40), default="Medium")
     question_text: Mapped[str] = mapped_column(Text, nullable=False)

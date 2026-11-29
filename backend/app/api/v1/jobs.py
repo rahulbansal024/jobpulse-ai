@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
+from app.engines.normalizer import clean_job_title, infer_gov_lifecycle_status
 from app.models.job import GovNotification, Job, JobSkill
 from app.models.user import User
 from app.schemas.job import GovMetaSchema, JobCreate, JobOut
@@ -12,9 +13,11 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 
 def _serialize_job(job: Job) -> JobOut:
+    cleaned_title = clean_job_title(job.title)
     gov_meta = None
     if job.gov_notification:
         g = job.gov_notification
+        lifecycle = infer_gov_lifecycle_status(cleaned_title, job.description, g.lifecycle_status)
         gov_meta = GovMetaSchema(
             vacancyCount=g.vacancy_count,
             payLevel=g.pay_level,
@@ -24,12 +27,17 @@ def _serialize_job(job: Job) -> JobOut:
             applicationFee=g.application_fee,
             selectionProcess=g.selection_process or [],
             examStages=g.exam_stages or [],
-            lifecycleStatus=g.lifecycle_status,
+            lifecycleStatus=lifecycle,
+        )
+    elif job.sector in ("Government", "Banking", "PSU"):
+        gov_meta = GovMetaSchema(
+            payLevel="Check Official PDF",
+            lifecycleStatus=infer_gov_lifecycle_status(cleaned_title, job.description, "Active"),
         )
 
     return JobOut(
         id=job.id,
-        title=job.title,
+        title=cleaned_title,
         company=job.company,
         organization=job.organization,
         logoText=job.logo_text,

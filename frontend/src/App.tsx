@@ -308,13 +308,22 @@ export function App() {
                   if (refreshed) setStudyTasks(refreshed);
                   return true;
                 }}
-                onSubmitQuiz={async (answers) => {
-                  if (!apiConnected) return;
-                  const ok = await apiClient.submitQuiz(answers, 'Prep Center Practice Set');
-                  if (ok) {
-                    const updatedMastery = await apiClient.fetchTopicMastery();
+                onSubmitQuiz={async (answers, responseTimes) => {
+                  if (!apiConnected) return null;
+                  const result = await apiClient.submitQuiz(
+                    answers,
+                    'Prep Center Practice Set',
+                    responseTimes
+                  );
+                  if (result) {
+                    const [updatedMastery, updatedTasks] = await Promise.all([
+                      apiClient.fetchTopicMastery(),
+                      apiClient.fetchStudyTasks(),
+                    ]);
                     if (updatedMastery) setTopicMastery(updatedMastery);
+                    if (updatedTasks) setStudyTasks(updatedTasks);
                   }
+                  return result;
                 }}
               />
             )}

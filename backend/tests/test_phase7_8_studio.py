@@ -50,8 +50,43 @@ def test_mentor_and_grounded_copilot(client: TestClient):
         headers=headers,
     )
     assert mentor.status_code == 200
-    assert mentor.json()["provenance"] == "AI Practice"
-    assert "BCNF" in mentor.json()["reply"]
+    mdata = mentor.json()
+    assert mdata["provenance"] == "AI-Generated Practice"
+    assert "BCNF" in mdata["reply"]
+    assert mdata.get("sessionId")
+    assert mdata["contextUsed"]["skillsCount"] >= 1
+    assert len(mdata["contextUsed"]["weakTopics"]) >= 1
+
+    # Continue same session in Hindi and verify persistence + all remaining modes
+    follow = client.post(
+        "/api/v1/mentor/chat",
+        json={
+            "mode": "Weakness",
+            "language": "Hindi",
+            "message": "Mera weakest topic revise karwao",
+            "sessionId": mdata["sessionId"],
+        },
+        headers=headers,
+    )
+    assert follow.status_code == 200
+    assert follow.json()["sessionId"] == mdata["sessionId"]
+
+    for extra_mode in ("Quiz", "Exam", "Revision", "Interview", "Coding"):
+        r = client.post(
+            "/api/v1/mentor/chat",
+            json={"mode": extra_mode, "language": "English", "message": f"Practice {extra_mode}"},
+            headers=headers,
+        )
+        assert r.status_code == 200
+        assert r.json()["mode"] == extra_mode
+
+    sessions = client.get("/api/v1/mentor/sessions", headers=headers)
+    assert sessions.status_code == 200
+    assert len(sessions.json()["sessions"]) >= 1
+
+    detail = client.get(f"/api/v1/mentor/sessions/{mdata['sessionId']}", headers=headers)
+    assert detail.status_code == 200
+    assert len(detail.json()["messages"]) == 4
 
     copilot = client.post(
         "/api/v1/copilot/chat",

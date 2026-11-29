@@ -68,6 +68,36 @@ def normalize_whitespace(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip())
 
 
+def clean_job_title(title: str) -> str:
+    """Strip common scraped anchor tails such as 'Read More', 'View Details', 'Click Here'."""
+    cleaned = normalize_whitespace(title or "")
+    cleaned = re.sub(
+        r"(?:\s*[-|:\u2022/]*\s*\b(?:read\s+more|view\s+details|click\s+here|more\s+details)\b\s*\.{0,3})+$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[\s\-|:.,]+$", "", cleaned)
+    return normalize_whitespace(cleaned) or "Untitled Role"
+
+
+def infer_gov_lifecycle_status(
+    title: str,
+    description: str = "",
+    existing_status: Optional[str] = None,
+) -> str:
+    """Auto-tag government notice lifecycle from title/description keywords."""
+    title_low = (title or "").lower()
+    combined = f"{title_low} {(description or '').lower()}"
+    if re.search(r"\b(admit\s*card|hall\s*ticket|call\s*letter)\b", combined):
+        return "Admit Card"
+    if re.search(r"\b(result|results|merit\s*list|final\s*list|score\s*card|shortlisted\s*candidates?)\b", combined):
+        return "Result Announced"
+    if re.search(r"\binterview\b", combined):
+        return "Interview Scheduled"
+    return existing_status or "Active"
+
+
 def normalize_title(title: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s/+.-]", " ", (title or "").lower())
     return normalize_whitespace(cleaned)
@@ -171,7 +201,7 @@ def expand_search_keywords(query: str) -> List[str]:
 
 def normalize_raw_job(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize heterogeneous source payloads into a standardized Job record dict."""
-    title = normalize_whitespace(raw.get("title") or "Untitled Role")
+    title = clean_job_title(raw.get("title") or "Untitled Role")
     company = normalize_whitespace(raw.get("company") or raw.get("organization") or "Unspecified Organization")
     organization = normalize_whitespace(raw.get("organization") or company)
     description = normalize_whitespace(raw.get("description") or "")
@@ -233,4 +263,9 @@ def normalize_raw_job(raw: Dict[str, Any]) -> Dict[str, Any]:
         "exam_date": parse_iso_date(raw.get("exam_date")) or None,
         "provenance": raw.get("provenance") or "AI-Extracted",
         "verification_timestamp": raw.get("verification_timestamp") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "lifecycle_status": infer_gov_lifecycle_status(
+            title,
+            description,
+            raw.get("lifecycle_status"),
+        ),
     }
