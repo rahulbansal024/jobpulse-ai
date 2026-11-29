@@ -107,8 +107,8 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
             ? `Target keyword gaps only after practicing: ${match.missingSkills.join(', ')}.`
             : 'Strong keyword coverage across listed mandatory skills.',
         ],
-        actionLabel: 'Open Resume Studio',
-        actionPage: 'resume',
+        actionLabel: 'Explore Matching Jobs',
+        actionPage: 'jobs',
         timestamp: now,
       };
     } else if (action === 'Eligibility check') {

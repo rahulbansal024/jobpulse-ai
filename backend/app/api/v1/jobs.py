@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.engines.normalizer import clean_job_title, infer_gov_lifecycle_status
+from app.engines.gov_guides import resolve_gov_portal_guide
+from app.engines.normalizer import clean_job_title, infer_gov_lifecycle_status, is_irrelevant_noise_job
 from app.models.job import GovNotification, Job, JobSkill
 from app.models.user import User
 from app.schemas.job import GovMetaSchema, JobCreate, JobOut
@@ -15,24 +16,35 @@ router = APIRouter(prefix="/jobs", tags=["Jobs"])
 def _serialize_job(job: Job) -> JobOut:
     cleaned_title = clean_job_title(job.title)
     gov_meta = None
-    if job.gov_notification:
-        g = job.gov_notification
-        lifecycle = infer_gov_lifecycle_status(cleaned_title, job.description, g.lifecycle_status)
-        gov_meta = GovMetaSchema(
-            vacancyCount=g.vacancy_count,
-            payLevel=g.pay_level,
-            ageLimit=g.age_limit,
-            ageCutoffDate=g.age_cutoff_date,
-            ageRelaxation=g.age_relaxation,
-            applicationFee=g.application_fee,
-            selectionProcess=g.selection_process or [],
-            examStages=g.exam_stages or [],
-            lifecycleStatus=lifecycle,
+    if job.gov_notification or job.sector in ("Government", "Banking", "PSU"):
+        guide = resolve_gov_portal_guide(
+            title=cleaned_title,
+            company=job.company,
+            organization=job.organization,
+            source_name=job.source_name,
+            apply_url=job.official_apply_url or job.source_url,
         )
-    elif job.sector in ("Government", "Banking", "PSU"):
+        g = job.gov_notification
+        lifecycle = infer_gov_lifecycle_status(
+            cleaned_title,
+            job.description,
+            g.lifecycle_status if g else "Active",
+        )
+        raw_pay = g.pay_level if g else None
+        pay_level = raw_pay if (raw_pay and raw_pay != "Check Official PDF") else "Verify Pay Scale in Official PDF"
         gov_meta = GovMetaSchema(
-            payLevel="Check Official PDF",
-            lifecycleStatus=infer_gov_lifecycle_status(cleaned_title, job.description, "Active"),
+            vacancyCount=g.vacancy_count if g else None,
+            payLevel=pay_level,
+            ageLimit=(g.age_limit if g and g.age_limit else guide.get("defaultAge")),
+            ageCutoffDate=g.age_cutoff_date if g else None,
+            ageRelaxation=g.age_relaxation if g else None,
+            applicationFee=(g.application_fee if g and g.application_fee else guide.get("defaultFee")),
+            selectionProcess=(g.selection_process if g and g.selection_process else guide.get("defaultSelection", [])),
+            examStages=(g.exam_stages if g and g.exam_stages else guide.get("defaultStages", [])),
+            lifecycleStatus=lifecycle,
+            portalName=guide.get("portalName"),
+            howToApplySteps=guide.get("howToApplySteps", []),
+            documentsChecklist=guide.get("documentsChecklist", []),
         )
 
     return JobOut(
@@ -83,6 +95,7 @@ def list_jobs(
     sector: Optional[str] = Query(default=None),
     work_mode: Optional[str] = Query(default=None),
     fresher_only: bool = Query(default=False),
+    fresher_relevant: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
     query = db.query(Job)
@@ -94,6 +107,12 @@ def list_jobs(
         query = query.filter(Job.fresher_eligible.is_(True))
 
     jobs = query.order_by(Job.created_at.desc()).all()
+    if fresher_relevant:
+        jobs = [
+            j
+            for j in jobs
+            if not is_irrelevant_noise_job(j.title, j.description, j.exp_min_years, j.sector)
+        ]
     if q:
         needle = q.strip().lower()
         jobs = [

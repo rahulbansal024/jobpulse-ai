@@ -12,6 +12,9 @@ class GovMetaSchema(BaseModel):
     selectionProcess: List[str] = Field(default_factory=list)
     examStages: List[str] = Field(default_factory=list)
     lifecycleStatus: str = "Active"
+    portalName: Optional[str] = None
+    howToApplySteps: List[str] = Field(default_factory=list)
+    documentsChecklist: List[str] = Field(default_factory=list)
 
 
 class JobCreate(BaseModel):

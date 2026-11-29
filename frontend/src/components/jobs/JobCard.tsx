@@ -2,9 +2,11 @@ import React from 'react';
 import {
   Bookmark,
   Briefcase,
-  Building2,
+  Calendar,
   Clock,
   ExternalLink,
+  Eye,
+  GraduationCap,
   IndianRupee,
   MapPin,
   ShieldAlert,
@@ -12,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { EligibilityStatus, JobRecord, MatchResult } from '../../types';
+import { formatExperienceLabel } from '../../utils/jobFilters';
 import { MatchRing } from '../common/MatchRing';
 import { ProvenanceBadge } from '../common/ProvenanceBadge';
 
@@ -23,6 +26,7 @@ interface JobCardProps {
   isSelected?: boolean;
   onToggleSave: (jobId: string) => void;
   onSelect: (job: JobRecord) => void;
+  onOpenFullPage?: (job: JobRecord) => void;
   onAskCopilot: (job: JobRecord) => void;
 }
 
@@ -41,8 +45,14 @@ export const JobCard: React.FC<JobCardProps> = ({
   isSelected,
   onToggleSave,
   onSelect,
+  onOpenFullPage,
   onAskCopilot,
 }) => {
+  const educationLabel =
+    job.degreeRequirements.length > 0 ? job.degreeRequirements.slice(0, 3).join(', ') : 'Graduate / Relevant';
+  const visibleSkills = job.requiredSkills.slice(0, 5);
+  const extraSkillCount = Math.max(0, job.requiredSkills.length - visibleSkills.length);
+
   return (
     <div
       onClick={() => onSelect(job)}
@@ -117,15 +127,47 @@ export const JobCard: React.FC<JobCardProps> = ({
           >
             <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
           </button>
+          {onOpenFullPage && (
+            <button
+              type="button"
+              onClick={() => onOpenFullPage(job)}
+              title="Open full page prep & eligibility analysis"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-brand-600 hover:text-brand-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              Prep & Fit
+            </button>
+          )}
           <a
             href={job.officialApplyUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-brand-600 hover:text-brand-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
           >
-            Official Link
+            Apply Now
             <ExternalLink className="h-3 w-3" />
           </a>
+        </div>
+      </div>
+
+      {/* Education Match, JD Preview & Skills */}
+      <div className="mt-2.5 space-y-2">
+        <p className="line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          {job.description}
+        </p>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {visibleSkills.map((sk) => (
+            <span
+              key={sk}
+              className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {sk}
+            </span>
+          ))}
+          {extraSkillCount > 0 && (
+            <span className="text-[11px] font-medium text-slate-400">+{extraSkillCount} more</span>
+          )}
         </div>
       </div>
 
@@ -137,8 +179,8 @@ export const JobCard: React.FC<JobCardProps> = ({
             {job.city} ({job.workMode})
           </span>
           <span className="inline-flex items-center gap-1">
-            <Clock className="h-3.5 w-3.5 text-slate-400" />
-            {job.employmentType}
+            <GraduationCap className="h-3.5 w-3.5 text-slate-400" />
+            {educationLabel}
           </span>
           <span className="inline-flex items-center gap-1">
             <IndianRupee className="h-3.5 w-3.5 text-slate-400" />
@@ -146,11 +188,15 @@ export const JobCard: React.FC<JobCardProps> = ({
           </span>
           <span className="inline-flex items-center gap-1">
             <Briefcase className="h-3.5 w-3.5 text-slate-400" />
-            {job.fresherEligible ? 'Fresher Eligible' : `${job.expMinYears}+ yrs`}
+            {formatExperienceLabel(job)}
+          </span>
+          <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
+            <Calendar className="h-3.5 w-3.5 text-slate-400" />
+            Posted {job.postedDate}
           </span>
           {job.deadlineDate && (
             <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400">
-              <Building2 className="h-3.5 w-3.5 text-slate-400" />
+              <Clock className="h-3.5 w-3.5 text-slate-400" />
               Due {job.deadlineDate}
             </span>
           )}

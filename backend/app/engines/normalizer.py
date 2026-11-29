@@ -183,6 +183,43 @@ def infer_fresher_eligible(title: str, description: str) -> Tuple[bool, float, f
     return (True, 0.0, 1.0)
 
 
+_NOISE_TITLE_PATTERNS = re.compile(
+    r"\b(office\s+assistant|wordpress|photoshop|telecaller|tele[-\s]*sales|"
+    r"data\s+entry|back\s+office|receptionist|front\s+desk|field\s+sales|"
+    r"bpo|voice\s+process|graphic\s+designer|video\s+editor|content\s+writer|"
+    r"delivery\s+partner|driver|peon|housekeeping|security\s+guard)\b",
+    re.IGNORECASE,
+)
+
+_SENIOR_ROLE_PATTERNS = re.compile(
+    r"\b(senior\s+|sr\.?\s+|principal\s+|staff\s+|director\s+|vp\s+|head\s+of\s+|architect\b|"
+    r"(?:5|6|7|8|9|10)\+?\s*(?:to\s*\d+\s*)?years?\s+(?:of\s+)?(?:experience|exp))\b",
+    re.IGNORECASE,
+)
+
+
+def is_irrelevant_noise_job(
+    title: str,
+    description: str = "",
+    exp_min_years: Optional[float] = None,
+    sector: str = "Private",
+) -> bool:
+    """Filter out non-tech noise (WordPress/Photoshop/Office Assistant) and senior 5+ yrs private roles."""
+    if sector in ("Government", "Banking", "PSU"):
+        return False
+    title_low = (title or "").lower()
+    combined = f"{title_low} {(description or '').lower()}"
+    if _NOISE_TITLE_PATTERNS.search(title_low):
+        return True
+    if exp_min_years is not None and exp_min_years >= 4.0:
+        return True
+    if _SENIOR_ROLE_PATTERNS.search(title_low):
+        return True
+    if re.search(r"\b(?:minimum|at\s+least|requires?)\s+(?:[5-9]|1\d)\+?\s*years?\b", combined):
+        return True
+    return False
+
+
 def compute_dedup_hash(title: str, company: str, city: str) -> str:
     key = f"{normalize_title(title)}|{normalize_whitespace(company).lower()}|{normalize_whitespace(city).lower()}"
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]

@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.engines.dedup import find_duplicate_job, merge_job_record
-from app.engines.normalizer import expand_search_keywords, normalize_raw_job
+from app.engines.normalizer import expand_search_keywords, is_irrelevant_noise_job, normalize_raw_job
 from app.engines.trust import evaluate_job_trust
 from app.models.job import GovNotification, Job, JobSkill, JobSource
 from app.providers.sources import ALL_SOURCES, BaseJobSource
@@ -124,6 +124,13 @@ def run_discovery_pipeline(
             db.flush()
 
         for raw_item in res.items:
+            if is_irrelevant_noise_job(
+                raw_item.get("title", ""),
+                raw_item.get("description", ""),
+                raw_item.get("exp_min_years"),
+                raw_item.get("sector", "Private"),
+            ):
+                continue
             outcome = upsert_normalized_job(db, raw_item)
             if outcome["action"] == "inserted":
                 inserted += 1

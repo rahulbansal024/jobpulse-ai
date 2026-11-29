@@ -139,3 +139,38 @@ def test_register_login_profile_and_tracker_crud(client: TestClient):
     # Delete user cleanup
     delete_res = client.delete("/api/v1/auth/me", headers=headers)
     assert delete_res.status_code == 204
+
+
+def test_private_noise_filter_and_fresher_relevant_endpoint(client: TestClient):
+    from app.engines.normalizer import is_irrelevant_noise_job
+
+    assert is_irrelevant_noise_job("WordPress Developer", "Build WordPress sites", 0.0, "Private") is True
+    assert is_irrelevant_noise_job("Office Assistant & Receptionist", "Handle desk work", 0.0, "Private") is True
+    assert is_irrelevant_noise_job("Photoshop Graphic Designer", "Print media", 1.0, "Private") is True
+    assert is_irrelevant_noise_job("Senior Data Architect", "Requires 6+ years experience", 6.0, "Private") is True
+    assert is_irrelevant_noise_job("Junior Data Analyst (Fresher)", "SQL Python Power BI", 0.0, "Private") is False
+    assert is_irrelevant_noise_job("Business Analyst (0-2 yrs)", "SQL and Excel KPIs", 0.0, "Private") is False
+    assert is_irrelevant_noise_job("Product Analyst Trainee", "Funnel metrics", 0.0, "Private") is False
+    assert is_irrelevant_noise_job("SQL / BI Analyst", "PostgreSQL & Power BI", 1.0, "Private") is False
+
+    # Even if a noisy role were inserted manually, fresher_relevant=true filters it out
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+    client.post(
+        "/api/v1/jobs",
+        json={
+            "title": "Office Assistant & WordPress Helper",
+            "company": "Generic Local Org",
+            "sector": "Private",
+            "fresherEligible": True,
+            "expMinYears": 0,
+            "expMaxYears": 1,
+            "officialApplyUrl": "https://example.org/apply",
+        },
+        headers=headers,
+    )
+    filtered = client.get("/api/v1/jobs?sector=Private&fresher_relevant=true").json()
+    titles = [j["title"] for j in filtered]
+    assert "Office Assistant & WordPress Helper" not in titles
+    assert any("Data Analyst" in t for t in titles)
+    assert any("Business Analyst" in t for t in titles)

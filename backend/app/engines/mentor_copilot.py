@@ -333,10 +333,17 @@ def run_copilot_query(
     # Exclude high-risk postings from recommendations unless asked
     safe_matches = [j for j in filtered if j.trust_risk_level != "High Risk"]
 
+    stop_words = {"find", "show", "list", "jobs", "job", "roles", "role", "for", "the", "me", "with", "what", "which", "best"}
+    query_terms = [w for w in q.split() if len(w) >= 2 and w not in stop_words]
+    query_phrase = " ".join(query_terms)
+
     scored: List[Dict[str, Any]] = []
-    for j in safe_matches[:5]:
+    for j in safe_matches:
         m = compute_backend_job_match(j, profile)
         e = evaluate_backend_eligibility(j, profile)
+        title_low = j.title.lower()
+        phrase_hit = 1 if (query_phrase and query_phrase in title_low) else 0
+        token_hits = sum(1 for t in query_terms if t in title_low)
         scored.append(
             {
                 "jobId": j.id,
@@ -345,9 +352,10 @@ def run_copilot_query(
                 "score": m["overallScore"],
                 "eligibility": e["status"],
                 "applyUrl": j.official_apply_url,
+                "_rank": (phrase_hit, token_hits, m["overallScore"]),
             }
         )
-    scored.sort(key=lambda x: x["score"], reverse=True)
+    scored.sort(key=lambda x: x["_rank"], reverse=True)
 
     if context_job_id and any(k in q for k in ("eligible", "fit", "resume", "this job", "compare")):
         ctx_job = db.get(Job, context_job_id)

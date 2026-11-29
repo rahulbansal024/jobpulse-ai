@@ -5,7 +5,6 @@ export type NavPage =
   | 'gov'
   | 'prep'
   | 'mentor'
-  | 'resume'
   | 'applications'
   | 'calendar'
   | 'analytics'
@@ -182,6 +181,9 @@ export interface JobRecord {
     selectionProcess: string[];
     examStages: string[];
     lifecycleStatus: GovLifecycleStatus;
+    portalName?: string;
+    howToApplySteps?: string[];
+    documentsChecklist?: string[];
   };
   // Pre-annotated official/inferred notes
   eligibilityOverride?: {

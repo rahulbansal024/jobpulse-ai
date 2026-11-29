@@ -265,3 +265,27 @@ def test_gov_title_cleanup_and_lifecycle_auto_tagging(client: TestClient):
     body = created.json()
     assert body["title"] == "ISRO Scientist SC Interview Schedule"
     assert body["govMeta"]["lifecycleStatus"] == "Interview Scheduled"
+    assert body["govMeta"]["portalName"]
+    assert len(body["govMeta"]["howToApplySteps"]) >= 3
+    assert len(body["govMeta"]["documentsChecklist"]) >= 4
+
+
+def test_gov_portal_how_to_apply_guides_seeded_and_serialized(client: TestClient):
+    gov_jobs = client.get("/api/v1/jobs?sector=Government").json()
+    titles = " | ".join(j["title"] for j in gov_jobs)
+    assert "SSC" in titles
+    assert "NIC" in titles
+    assert "ISRO" in titles
+    assert "DRDO" in titles
+    assert "RRB" in titles
+    assert "RPSC" in titles
+    assert "RSSB" in titles
+
+    ssc_job = next(j for j in gov_jobs if "SSC" in j["title"])
+    assert "ssc.gov.in" in ssc_job["govMeta"]["portalName"].lower()
+    assert any("OTR" in step for step in ssc_job["govMeta"]["howToApplySteps"])
+    assert len(ssc_job["govMeta"]["documentsChecklist"]) >= 4
+
+    rpsc_job = next(j for j in gov_jobs if "RPSC" in j["title"])
+    assert "sso.rajasthan.gov.in" in rpsc_job["govMeta"]["portalName"].lower()
+    assert any("SSO ID" in step for step in rpsc_job["govMeta"]["howToApplySteps"])

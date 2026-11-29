@@ -6,7 +6,6 @@ import {
   Bot,
   Briefcase,
   CalendarDays,
-  FileText,
   Kanban,
   Landmark,
   LayoutDashboard,
@@ -31,12 +30,11 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: { id: NavPage; label: string; icon: React.FC<{ className?: string }> }[] = [
+  { id: 'jobs', label: 'Private Job Search', icon: Briefcase },
+  { id: 'gov', label: 'Gov Jobs & Exams', icon: Landmark },
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'jobs', label: 'Jobs', icon: Briefcase },
-  { id: 'gov', label: 'Gov Vacancies', icon: Landmark },
   { id: 'prep', label: 'Prep Center', icon: BookOpen },
   { id: 'mentor', label: 'Study Mentor', icon: Bot },
-  { id: 'resume', label: 'Resume Studio', icon: FileText },
   { id: 'applications', label: 'Applications', icon: Kanban },
   { id: 'calendar', label: 'Calendar', icon: CalendarDays },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
@@ -70,7 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex items-center justify-between px-2 pb-4">
           <button
             type="button"
-            onClick={() => onNavigate('dashboard')}
+            onClick={() => onNavigate('jobs')}
             className="flex items-center gap-2.5 text-left"
           >
             <div className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-600 text-white shadow-sm">

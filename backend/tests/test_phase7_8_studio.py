@@ -533,6 +533,7 @@ def test_github_profile_match_ranks_top_k_without_deep_scanning_irrelevant(clien
     auth = client.post("/api/v1/auth/demo-login")
     headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
     jobs = client.get("/api/v1/jobs").json()
+    analyst_job = next(j for j in jobs if "Data Analyst" in j["title"])
 
     # Verify persistent githubUrl endpoint & profile serialization
     gp = client.patch(
@@ -550,7 +551,7 @@ def test_github_profile_match_ranks_top_k_without_deep_scanning_irrelevant(clien
         "/api/v1/resume/github-match-profile",
         json={
             "github_username": "https://github.com/rahulbansal024",
-            "job_id": jobs[0]["id"],
+            "job_id": analyst_job["id"],
             "top_k": 2,
         },
         headers=headers,
@@ -571,7 +572,7 @@ def test_github_profile_match_ranks_top_k_without_deep_scanning_irrelevant(clien
     # Second profile match call within 30 min must hit cache (0 additional /users/ calls)
     resp2 = client.post(
         "/api/v1/resume/github-match-profile",
-        json={"github_username": "rahulbansal024", "job_id": jobs[0]["id"], "top_k": 2},
+        json={"github_username": "rahulbansal024", "job_id": analyst_job["id"], "top_k": 2},
         headers=headers,
     )
     assert resp2.status_code == 200

@@ -33,14 +33,13 @@ import { JobDetailPage } from './pages/JobDetailPage';
 import { GovJobsPage } from './pages/GovJobsPage';
 import { PrepCenterPage } from './pages/PrepCenterPage';
 import { StudyMentorPage } from './pages/StudyMentorPage';
-import { ResumeStudioPage } from './pages/ResumeStudioPage';
 import { ApplicationsPage } from './pages/ApplicationsPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ProfilePage } from './pages/ProfilePage';
 
 export function App() {
-  const [activePage, setActivePage] = useState<NavPage>('dashboard');
+  const [activePage, setActivePage] = useState<NavPage>('jobs');
   const [isDark, setIsDark] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileCopilotOpen, setMobileCopilotOpen] = useState(false);
@@ -332,20 +331,6 @@ export function App() {
 
             {activePage === 'mentor' && (
               <StudyMentorPage topicMastery={topicMastery} />
-            )}
-
-            {activePage === 'resume' && (
-              <ResumeStudioPage
-                profile={profile}
-                jobs={jobs}
-                onSaveGitHubUrl={async (githubUrl: string) => {
-                  localStorage.setItem('jobpulse_github_url', githubUrl);
-                  setProfile((prev) => ({ ...prev, githubUrl }));
-                  if (apiConnected) {
-                    await apiClient.saveGitHubUrl(githubUrl);
-                  }
-                }}
-              />
             )}
 
             {activePage === 'applications' && (
