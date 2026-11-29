@@ -76,4 +76,9 @@ def get_scheduler_status() -> Dict[str, Any]:
                 "trigger": str(job.trigger),
             }
         )
-    return {"running": scheduler.running, "jobs": jobs}
+    return {
+        "running": scheduler.running,
+        "quotaProtected": True,
+        "quotaProtectedSources": ["Adzuna India"],
+        "jobs": jobs,
+    }

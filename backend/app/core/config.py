@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     email_from: str = "noreply@jobpulse.local"
+    email_to: str = ""
 
     # CORS origins for Vite frontend
     cors_origins: List[str] = [

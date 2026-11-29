@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, CheckCheck, Menu, Sparkles, X } from 'lucide-react';
+import { Bell, CheckCheck, Mail, Menu, Sparkles, X } from 'lucide-react';
 import { apiClient } from './services/api';
 import { DEFAULT_USER_PROFILE } from './data/defaultProfile';
 import { SAMPLE_JOBS } from './data/sampleJobs';
@@ -45,6 +45,8 @@ export function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileCopilotOpen, setMobileCopilotOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [testEmailStatus, setTestEmailStatus] = useState<string | null>(null);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_USER_PROFILE);
   const [jobs, setJobs] = useState<JobRecord[]>(SAMPLE_JOBS);
@@ -421,6 +423,30 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  disabled={sendingTestEmail}
+                  onClick={async () => {
+                    if (!apiConnected) {
+                      setTestEmailStatus('Connect FastAPI backend (port 8000) to test SMTP.');
+                      return;
+                    }
+                    setSendingTestEmail(true);
+                    const res = await apiClient.sendTestEmail();
+                    setSendingTestEmail(false);
+                    if (res) {
+                      setTestEmailStatus(res.message);
+                      const updated = await apiClient.fetchNotifications();
+                      if (updated) setNotifications(updated);
+                    } else {
+                      setTestEmailStatus('Test email check failed.');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 hover:underline disabled:opacity-50"
+                >
+                  <Mail className="h-3 w-3" />
+                  {sendingTestEmail ? 'Testing...' : 'Send Test Email'}
+                </button>
+                <button
+                  type="button"
                   onClick={async () => {
                     const unreadIds = notifications.filter((n) => !n.isRead).map((n) => n.id);
                     setNotifications((prev) =>
@@ -444,6 +470,11 @@ export function App() {
                 </button>
               </div>
             </div>
+            {testEmailStatus && (
+              <div className="mt-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                {testEmailStatus}
+              </div>
+            )}
             <div className="mt-2.5 max-h-64 space-y-2 overflow-y-auto">
               {notifications.map((n) => (
                 <button

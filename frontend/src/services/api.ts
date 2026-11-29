@@ -630,6 +630,44 @@ class ApiClient {
     return res.json();
   }
 
+  async sendTestEmail(recipientEmail?: string): Promise<{
+    sent: boolean;
+    smtpConfigured: boolean;
+    status: string;
+    recipient: string;
+    message: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/notifications/test-email`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ recipientEmail: recipientEmail?.trim() || undefined }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchAutomationStatus(): Promise<{
+    running: boolean;
+    quotaProtected: boolean;
+    quotaProtectedSources: string[];
+    smtpConfigured: boolean;
+    smtpHost: string;
+    emailToHint: string;
+  } | null> {
+    try {
+      const res = await fetch(`${API_BASE}/automation/status`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
   async createSavedSearch(name: string, filters: Record<string, unknown>): Promise<boolean> {
     if (!(await this.ensureDemoAuth())) return false;
     const res = await fetch(`${API_BASE}/saved-searches`, {

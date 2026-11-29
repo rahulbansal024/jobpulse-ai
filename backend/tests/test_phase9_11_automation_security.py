@@ -52,28 +52,103 @@ def test_security_headers_and_auth_enforcement(client: TestClient):
     assert unauth.status_code == 401
 
 
-def test_automation_status_and_deduplicated_digest(client: TestClient):
+def test_automation_status_and_deduplicated_digest(client: TestClient, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
     auto = client.get("/api/v1/automation/status")
     assert auto.status_code == 200
-    assert auto.json()["running"] is True
-    job_ids = [j["id"] for j in auto.json()["jobs"]]
+    adata = auto.json()
+    assert adata["running"] is True
+    assert adata["quotaProtected"] is True
+    assert "Adzuna India" in adata["quotaProtectedSources"]
+    job_ids = [j["id"] for j in adata["jobs"]]
     assert "periodic_job_discovery" in job_ids
     assert "periodic_deadline_alerts" in job_ids
 
     auth = client.post("/api/v1/auth/demo-login")
     headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
 
+    # Add upcoming 2-day and 6-day deadlines to verify 3-day & 7-day alert windows
+    today = datetime.now(timezone.utc).date()
+    in_2_days = (today + timedelta(days=2)).isoformat()
+    in_6_days = (today + timedelta(days=6)).isoformat()
+
+    c1 = client.post(
+        "/api/v1/calendar/events",
+        json={"title": "Urgent 2-Day Submission", "eventType": "Deadline", "date": in_2_days, "note": "Verify PDF"},
+        headers=headers,
+    )
+    assert c1.status_code == 201
+    c2 = client.post(
+        "/api/v1/calendar/events",
+        json={"title": "Weekly 6-Day Exam", "eventType": "Exam", "date": in_6_days, "note": "Check admit card"},
+        headers=headers,
+    )
+    assert c2.status_code == 201
+
     # First digest run generates deduplicated alerts and reports honest SMTP status
     d1 = client.post("/api/v1/notifications/digest/preview?frequency=daily", headers=headers)
     assert d1.status_code == 200
     body1 = d1.json()
-    assert body1["unreadCount"] >= 1
+    assert body1["unreadCount"] >= 2
     assert body1["emailStatus"] == "smtp_not_configured"
+    notif_titles = [n["title"] for n in client.get("/api/v1/notifications", headers=headers).json()]
+    assert "3-Day Urgent Deadline: Urgent 2-Day Submission" in notif_titles
+    assert "7-Day Upcoming Deadline: Weekly 6-Day Exam" in notif_titles
 
     # Immediate second run must not duplicate identical notification titles
     d2 = client.post("/api/v1/notifications/digest/preview?frequency=daily", headers=headers)
     assert d2.status_code == 200
     assert d2.json()["newAlertsGenerated"] == 0
+
+    # Test email graceful fallback when SMTP is not configured
+    fallback = client.post("/api/v1/notifications/test-email", json={}, headers=headers)
+    assert fallback.status_code == 200
+    assert fallback.json()["sent"] is False
+    assert fallback.json()["smtpConfigured"] is False
+    assert fallback.json()["status"] == "smtp_not_configured"
+
+    # Mock Gmail SMTP STARTTLS delivery on port 587 with spaced 16-char App Password
+    sent_calls = []
+
+    class _FakeSMTP:
+        def __init__(self, host, port, timeout=10):
+            sent_calls.append(("init", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def ehlo(self):
+            sent_calls.append(("ehlo",))
+
+        def starttls(self):
+            sent_calls.append(("starttls",))
+
+        def login(self, user, pwd):
+            sent_calls.append(("login", user, pwd))
+
+        def send_message(self, msg):
+            sent_calls.append(("send", msg["To"], msg["Subject"]))
+
+    import smtplib
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "smtp_host", "smtp.gmail.com")
+    monkeypatch.setattr(settings, "smtp_port", 587)
+    monkeypatch.setattr(settings, "smtp_user", "demo@gmail.com")
+    monkeypatch.setattr(settings, "smtp_password", "abcd efgh ijkl mnop")
+    monkeypatch.setattr(smtplib, "SMTP", _FakeSMTP)
+
+    ok_email = client.post("/api/v1/notifications/test-email", json={}, headers=headers)
+    assert ok_email.status_code == 200
+    assert ok_email.json()["sent"] is True
+    assert ok_email.json()["recipient"] == "demo@gmail.com"
+    assert ("init", "smtp.gmail.com", 587) in sent_calls
+    assert ("starttls",) in sent_calls
+    assert ("login", "demo@gmail.com", "abcdefghijklmnop") in sent_calls
 
 
 def test_rate_limiter_enforces_limit(client: TestClient, monkeypatch):
