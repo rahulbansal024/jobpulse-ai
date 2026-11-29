@@ -47,9 +47,10 @@ class Settings(BaseSettings):
     # Primary DB: PostgreSQL in production; SQLite dev fallback when local Postgres isn't running
     database_url: str = "sqlite:///./jobpulse_dev.db"
 
-    # Authorized Job Source APIs (Phase 3)
+    # Authorized Job Source & GitHub APIs
     adzuna_app_id: str = ""
     adzuna_app_key: str = ""
+    github_token: str = ""
 
     # Configurable LLM Provider Abstraction (Phase 4)
     llm_provider: str = "gemini"

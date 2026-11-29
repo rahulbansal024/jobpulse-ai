@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -28,6 +28,7 @@ from app.engines.resume_studio import (
 from app.models.job import Job
 from app.models.studio import InterviewSession, ResumeAnalysis, ResumeFile
 from app.models.user import Profile, User
+from app.services.github_extractor import extract_multiple_github_repos
 
 router = APIRouter(tags=["Study Mentor, Copilot, Resume & Interview"])
 
@@ -48,6 +49,11 @@ class ResumeAnalyzeRequest(BaseModel):
     resumeId: Optional[str] = None
     resumeText: Optional[str] = None
     jobId: Optional[str] = None
+    verifiedGithubBullets: Optional[List[str]] = None
+
+
+class GitHubExtractRequest(BaseModel):
+    urls: List[str] = Field(..., min_length=1, max_length=10)
 
 
 class InterviewGenerateRequest(BaseModel):
@@ -204,7 +210,12 @@ def analyze_resume(
         db.flush()
 
     job = db.get(Job, payload.jobId) if payload.jobId else None
-    result = analyze_resume_against_job(text, profile, job)
+    result = analyze_resume_against_job(
+        text,
+        profile,
+        job,
+        extra_project_bullets=payload.verifiedGithubBullets,
+    )
 
     analysis = ResumeAnalysis(
         resume_id=resume_file.id,
@@ -219,6 +230,15 @@ def analyze_resume(
     db.commit()
 
     return {"resumeId": resume_file.id, "analysisId": analysis.id, **result}
+
+
+@router.post("/resume/github-extract")
+def extract_github_project_metrics(
+    payload: GitHubExtractRequest,
+    _current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Extract strictly verified GitHub repository metrics (zero fabrication, rate-limit safe)."""
+    return extract_multiple_github_repos(payload.urls)
 
 
 @router.get("/resumes/{resume_id}/export")

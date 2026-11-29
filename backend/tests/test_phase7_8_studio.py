@@ -262,3 +262,140 @@ def test_phase8_real_docx_pdf_upload_ats_tailoring_and_multi_turn_mock(client: T
     assert f_body["finalFeedback"]["overallScore"] >= 40
     assert "technicalAccuracyScore" in f_body["finalFeedback"]
     assert "communicationClarityScore" in f_body["finalFeedback"]
+
+
+def test_github_extractor_rate_limit_and_ats90_audit(client: TestClient, monkeypatch):
+    import base64
+    import httpx
+    from app.services import github_extractor
+
+    readme_md = (
+        "# Restaurant Orders Analytics\n"
+        "## Problem Statement\n"
+        "Analyzed customer ordering patterns to identify peak kitchen bottlenecks.\n"
+    )
+    csv_body = "order_id,item,category,price\n" + "\n".join(
+        f"{i},Pasta,Mains,250" for i in range(1, 251)
+    )
+    sql_body = "CREATE TABLE orders (id INT); CREATE VIEW v_top AS SELECT * FROM orders; SELECT COUNT(*) FROM orders;"
+
+    class _FakeResp:
+        def __init__(self, status_code: int, json_data=None, text: str = "", headers=None):
+            self.status_code = status_code
+            self._json = json_data
+            self.text = text
+            self.content = text.encode("utf-8")
+            self.headers = headers or {}
+
+        def json(self):
+            return self._json
+
+    class _FakeClient:
+        def __init__(self, rate_limit_mode: bool = False, **_kw):
+            self.rate_limit_mode = rate_limit_mode
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def close(self):
+            pass
+
+        def get(self, url: str, **_kw):
+            if self.rate_limit_mode and "api.github.com" in url:
+                return _FakeResp(
+                    403,
+                    {"message": "API rate limit exceeded"},
+                    headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000"},
+                )
+            if url.endswith("/repos/rahul/orders-bi"):
+                return _FakeResp(
+                    200,
+                    {"description": "Orders SQL analytics", "language": "Python", "default_branch": "main"},
+                    headers={"x-ratelimit-remaining": "58"},
+                )
+            if url.endswith("/repos/rahul/orders-bi/readme"):
+                return _FakeResp(
+                    200,
+                    {"encoding": "base64", "content": base64.b64encode(readme_md.encode()).decode()},
+                )
+            if "/git/trees/" in url:
+                return _FakeResp(
+                    200,
+                    {
+                        "tree": [
+                            {"type": "blob", "path": "data/cleaned_orders.csv", "size": 5000},
+                            {"type": "blob", "path": "sql/analysis.sql", "size": 1000},
+                        ]
+                    },
+                )
+            if url.endswith("/main/README.md"):
+                return _FakeResp(200, text=readme_md)
+            if url.endswith("/main/data/cleaned_orders.csv"):
+                return _FakeResp(200, text=csv_body)
+            if url.endswith("/main/sql/analysis.sql"):
+                return _FakeResp(200, text=sql_body)
+            if url == "https://github.com/rahul/orders-bi":
+                return _FakeResp(
+                    200,
+                    text='<a href="/rahul/orders-bi/blob/main/data/cleaned_orders.csv">csv</a>',
+                )
+            return _FakeResp(404)
+
+    monkeypatch.setattr(github_extractor.httpx, "Client", lambda **_kw: _FakeClient(rate_limit_mode=False))
+
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+    jobs = client.get("/api/v1/jobs").json()
+
+    ext = client.post(
+        "/api/v1/resume/github-extract",
+        json={"urls": ["https://github.com/rahul/orders-bi"]},
+        headers=headers,
+    )
+    assert ext.status_code == 200
+    edata = ext.json()
+    assert len(edata["results"]) == 1
+    repo_res = edata["results"][0]
+    assert repo_res["rateLimited"] is False
+    assert "250 records" in " ".join(repo_res["verifiedFacts"])
+    assert "4 columns" in " ".join(repo_res["verifiedFacts"])
+    assert ".csv" not in repo_res["suggestedBullet"].lower()
+
+    # Pass extracted verified bullet into Resume Analyze & check ATS 90+ Audit checklist
+    ana = client.post(
+        "/api/v1/resumes/analyze",
+        json={
+            "resumeText": (
+                "Rahul Bansal\nrahul@example.com | +91 9876543210 | linkedin.com/in/rahul | github.com/rahul\n"
+                "## Summary\nMCA AI & DS fresher targeting Data Analyst roles with Python, SQL, and Pandas.\n"
+                "## Skills\nPython, SQL, Pandas, FastAPI\n"
+                "## Experience\n- Analyzed 1,200 support records and improved triage speed by 15%.\n"
+                "## Education\n- MCA AI & DS (8.6 CGPA)\n"
+            ),
+            "jobId": jobs[0]["id"],
+            "verifiedGithubBullets": [repo_res["suggestedBullet"]],
+        },
+        headers=headers,
+    )
+    assert ana.status_code == 200
+    abody = ana.json()
+    assert "ats90Audit" in abody
+    assert len(abody["ats90Audit"]["criteria"]) == 7
+    assert "Verified GitHub Projects" in abody["tailoredDraftMd"] or "orders bi" in abody["tailoredDraftMd"].lower()
+
+    # Mocked 403/429 GitHub API rate-limit must fail gracefully with reset info + raw fallback
+    monkeypatch.setattr(github_extractor.httpx, "Client", lambda **_kw: _FakeClient(rate_limit_mode=True))
+    rl = client.post(
+        "/api/v1/resume/github-extract",
+        json={"urls": ["https://github.com/rahul/orders-bi"]},
+        headers=headers,
+    )
+    assert rl.status_code == 200
+    rl_res = rl.json()
+    assert rl_res["rateLimitStatus"]["rateLimited"] is True
+    assert rl_res["rateLimitStatus"]["remaining"] == 0
+    assert rl_res["rateLimitStatus"]["resetAt"] is not None
+    assert "250 records" in " ".join(rl_res["results"][0]["verifiedFacts"])

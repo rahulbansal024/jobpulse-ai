@@ -5,6 +5,7 @@ import {
   Download,
   FileText,
   FileUp,
+  FolderGit2,
   MessageSquareText,
   Sparkles,
 } from 'lucide-react';
@@ -41,9 +42,42 @@ export const ResumeStudioPage: React.FC<ResumeStudioPageProps> = ({
       reason: string;
       zeroFabricationRule: string;
     }>;
+    ats90Audit?: {
+      totalScore: number;
+      maxScore: number;
+      passes90Target: boolean;
+      criteria: Array<{
+        name: string;
+        score: number;
+        maxScore: number;
+        status: 'Pass' | 'Warning' | 'Needs Work';
+        details: string;
+        recommendations: string[];
+      }>;
+      weaknesses: string[];
+      recommendations: string[];
+    };
     integrityNote?: string;
   } | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+
+  // GitHub verified project metrics importer state
+  const [githubUrlsInput, setGithubUrlsInput] = useState('');
+  const [extractingGithub, setExtractingGithub] = useState(false);
+  const [githubRateNote, setGithubRateNote] = useState<string | null>(null);
+  const [githubProjects, setGithubProjects] = useState<
+    Array<{
+      repoUrl: string;
+      repo: string;
+      purpose?: string;
+      toolsDetected: string[];
+      verifiedFacts: string[];
+      editedBullet: string;
+      included: boolean;
+      warning?: string;
+      error?: string;
+    }>
+  >([]);
 
   const [resumeText, setResumeText] = useState(
     `${profile.fullName}
@@ -123,12 +157,61 @@ Certifications: ${profile.certifications.join('; ')}`
     );
   };
 
+  const handleExtractGithub = async () => {
+    const rawUrls = githubUrlsInput
+      .split(/[\n,;]+/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (rawUrls.length === 0) return;
+    setExtractingGithub(true);
+    setGithubRateNote(null);
+    const res = await apiClient.extractGitHubMetrics(rawUrls);
+    setExtractingGithub(false);
+    if (!res) {
+      setGithubRateNote('Connect FastAPI backend (port 8000) to extract verified GitHub metrics.');
+      return;
+    }
+    setGithubProjects(
+      res.results.map((r) => ({
+        repoUrl: r.repoUrl,
+        repo: r.repo || r.repoUrl,
+        purpose: r.purpose,
+        toolsDetected: r.toolsDetected ?? [],
+        verifiedFacts: r.verifiedFacts ?? [],
+        editedBullet: r.suggestedBullet ?? '',
+        included: !r.error && Boolean(r.suggestedBullet),
+        warning: r.warning,
+        error: r.error,
+      }))
+    );
+    const rl = res.rateLimitStatus;
+    const remTxt = rl.remaining !== null && rl.remaining !== undefined ? ` · Remaining: ${rl.remaining}` : '';
+    const resetTxt = rl.resetAt ? ` · Resets: ${rl.resetAt}` : '';
+    setGithubRateNote(
+      `${rl.limitTier}${remTxt}${resetTxt}${rl.rateLimited ? ' (Fallback mode used for rate-limited call)' : ''}`
+    );
+  };
+
+  const handleInsertGithubIntoDraft = () => {
+    const chosen = githubProjects.filter((p) => p.included && p.editedBullet.trim() && !p.error);
+    if (chosen.length === 0) return;
+    const block = chosen
+      .map((p) => (p.editedBullet.trim().startsWith('-') ? p.editedBullet.trim() : `- ${p.editedBullet.trim()}`))
+      .join('\n');
+    setResumeText((prev) => `${prev.trim()}\n\n## Verified GitHub Projects\n${block}`);
+    setStatusNote(`Inserted ${chosen.length} verified GitHub project bullet(s) into your draft.`);
+  };
+
   const handleRunBackendAnalysis = async () => {
     const jobIdForApi = targetJob && !targetJob.id.startsWith('job-') ? targetJob.id : undefined;
+    const verifiedGithubBullets = githubProjects
+      .filter((p) => p.included && p.editedBullet.trim() && !p.error)
+      .map((p) => p.editedBullet.trim());
     const res = await apiClient.analyzeResumeBackend({
       resumeId: resumeId ?? undefined,
       resumeText,
       jobId: jobIdForApi,
+      verifiedGithubBullets: verifiedGithubBullets.length > 0 ? verifiedGithubBullets : undefined,
     });
     if (!res) {
       setStatusNote('Connect FastAPI backend (port 8000) to persist ATS analysis and export DOCX.');
@@ -139,7 +222,7 @@ Certifications: ${profile.certifications.join('; ')}`
     setBackendAtsResult(res);
     setResumeText(res.tailoredDraftMd);
     setStatusNote(
-      `ATS Analysis saved (Overall ATS: ${res.atsScore}% · Keywords: ${res.keywordCoverage}%). Ready for single-page DOCX export!`
+      `ATS Analysis saved (Overall ATS: ${res.atsScore}% · Audit: ${res.ats90Audit?.totalScore ?? res.atsScore}/100). Ready for single-page DOCX export!`
     );
   };
 
@@ -251,6 +334,115 @@ Certifications: ${profile.certifications.join('; ')}`
               onChange={(e) => setResumeText(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-800 focus:border-brand-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
             />
+
+            {/* Import Verified GitHub Project Metrics */}
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <FolderGit2 className="h-4 w-4 text-brand-600" />
+                  <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    Import GitHub Project Metrics
+                  </h3>
+                  <ProvenanceBadge tag="AI-Extracted" />
+                </div>
+                <div className="flex items-center gap-2">
+                  {githubProjects.some((p) => p.included && !p.error) && (
+                    <button
+                      type="button"
+                      onClick={handleInsertGithubIntoDraft}
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                    >
+                      Insert Selected into Draft
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={extractingGithub || !githubUrlsInput.trim()}
+                    onClick={handleExtractGithub}
+                    className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-brand-600"
+                  >
+                    {extractingGithub ? 'Scanning Repo...' : 'Extract Verified Metrics'}
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                rows={2}
+                value={githubUrlsInput}
+                onChange={(e) => setGithubUrlsInput(e.target.value)}
+                placeholder="Paste public GitHub repo URL(s), e.g. https://github.com/rahulbansal024/jobpulse-ai (one per line)"
+                className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+              />
+
+              {githubRateNote && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {githubRateNote}
+                </p>
+              )}
+
+              {githubProjects.length > 0 && (
+                <div className="space-y-2">
+                  {githubProjects.map((proj, idx) => (
+                    <div
+                      key={`${proj.repoUrl}-${idx}`}
+                      className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                          <input
+                            type="checkbox"
+                            checked={proj.included}
+                            disabled={Boolean(proj.error)}
+                            onChange={(e) =>
+                              setGithubProjects((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, included: e.target.checked } : item))
+                              )
+                            }
+                          />
+                          {proj.repo}
+                        </label>
+                        <div className="flex flex-wrap gap-1">
+                          {proj.toolsDetected.slice(0, 4).map((t) => (
+                            <span
+                              key={t}
+                              className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-brand-700 dark:bg-blue-950/60 dark:text-blue-300"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {proj.verifiedFacts.length > 0 && (
+                        <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                          Verified facts: {proj.verifiedFacts.join(' · ')}
+                        </p>
+                      )}
+                      {(proj.error || proj.warning) && (
+                        <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          {proj.error || proj.warning}
+                        </p>
+                      )}
+
+                      {!proj.error && (
+                        <textarea
+                          rows={2}
+                          value={proj.editedBullet}
+                          onChange={(e) =>
+                            setGithubProjects((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, editedBullet: e.target.value } : item
+                              )
+                            )
+                          }
+                          className="mt-1.5 w-full rounded border border-slate-200 bg-slate-50 p-1.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {analysis && targetJob && (
@@ -325,6 +517,43 @@ Certifications: ${profile.certifications.join('; ')}`
                         <p className="mt-0.5 text-[10px] text-indigo-700 dark:text-indigo-300">
                           Why: {rw.reason}
                         </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {backendAtsResult?.ats90Audit && (
+                <div className="rounded-lg border border-emerald-100 bg-emerald-50/40 p-3 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-semibold text-emerald-900 dark:text-emerald-200">
+                      ATS 90+ Audit Checklist ({backendAtsResult.ats90Audit.totalScore}/100)
+                    </p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        backendAtsResult.ats90Audit.passes90Target
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200'
+                      }`}
+                    >
+                      {backendAtsResult.ats90Audit.passes90Target ? '90+ Target Ready' : 'Polish for 90+'}
+                    </span>
+                  </div>
+                  <div className="mt-2 space-y-1.5">
+                    {backendAtsResult.ats90Audit.criteria.map((c) => (
+                      <div key={c.name} className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-700 dark:text-slate-200">{c.name}</span>
+                        <span
+                          className={`font-semibold ${
+                            c.status === 'Pass'
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : c.status === 'Warning'
+                                ? 'text-amber-700 dark:text-amber-300'
+                                : 'text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {c.score}/{c.maxScore} ({c.status})
+                        </span>
                       </div>
                     ))}
                   </div>

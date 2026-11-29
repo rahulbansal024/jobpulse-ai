@@ -443,7 +443,12 @@ class ApiClient {
     return data;
   }
 
-  async analyzeResumeBackend(payload: { resumeId?: string; resumeText?: string; jobId?: string }): Promise<{
+  async analyzeResumeBackend(payload: {
+    resumeId?: string;
+    resumeText?: string;
+    jobId?: string;
+    verifiedGithubBullets?: string[];
+  }): Promise<{
     resumeId: string;
     atsScore: number;
     readabilityScore?: number;
@@ -456,6 +461,21 @@ class ApiClient {
       reason: string;
       zeroFabricationRule: string;
     }>;
+    ats90Audit?: {
+      totalScore: number;
+      maxScore: number;
+      passes90Target: boolean;
+      criteria: Array<{
+        name: string;
+        score: number;
+        maxScore: number;
+        status: 'Pass' | 'Warning' | 'Needs Work';
+        details: string;
+        recommendations: string[];
+      }>;
+      weaknesses: string[];
+      recommendations: string[];
+    };
     suggestions: string[];
     tailoredDraftMd: string;
     integrityNote?: string;
@@ -468,6 +488,46 @@ class ApiClient {
     });
     if (!res.ok) return null;
     return res.json();
+  }
+
+  async extractGitHubMetrics(urls: string[]): Promise<{
+    results: Array<{
+      repoUrl: string;
+      owner: string;
+      repo: string;
+      title?: string;
+      purpose?: string;
+      toolsDetected: string[];
+      verifiedFacts: string[];
+      filesScanned?: string[];
+      suggestedBullet: string;
+      rateLimited: boolean;
+      rateLimitRemaining?: number | null;
+      rateLimitResetAt?: string | null;
+      warning?: string;
+      error?: string;
+    }>;
+    combinedBullets: string[];
+    tokenConfigured: boolean;
+    rateLimitStatus: {
+      rateLimited: boolean;
+      remaining?: number | null;
+      resetAt?: string | null;
+      limitTier: string;
+    };
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/resume/github-extract`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ urls }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
   }
 
   async downloadResumeDocx(resumeId: string): Promise<boolean> {

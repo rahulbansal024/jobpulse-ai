@@ -11,6 +11,7 @@ from pypdf import PdfReader
 from app.models.job import Job
 from app.models.user import Profile
 from app.providers.llm import get_llm_provider
+from app.services.ats_audit import evaluate_ats_90_audit
 
 ACTION_VERBS = (
     "built", "designed", "developed", "implemented", "analyzed", "automated",
@@ -151,12 +152,22 @@ def analyze_resume_against_job(
     resume_text: str,
     profile: Profile,
     job: Job | None = None,
+    extra_project_bullets: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
-    Analyze ATS readability, JD keyword coverage, and zero-fabrication bullet rewrites.
+    Analyze ATS readability, JD keyword coverage, ATS 90+ audit checklist, and zero-fabrication bullet rewrites.
     Never invents experience, certifications, skills, or metrics.
     """
+    extra_clean = [
+        ln.strip() if ln.strip().startswith(("-", "*", "•")) else f"- {ln.strip()}"
+        for ln in (extra_project_bullets or [])
+        if ln and ln.strip()
+    ]
     text = (resume_text or "").strip()
+    if extra_clean:
+        extra_block = "\n".join(b for b in extra_clean if b.lstrip("-*• ").lower()[:40] not in text.lower())
+        if extra_block:
+            text = f"{text}\n\n## Verified GitHub Projects\n{extra_block}".strip()
     text_lower = text.lower()
 
     # ATS readability checks
@@ -228,6 +239,11 @@ def analyze_resume_against_job(
         f"- **{p.title}** ({', '.join(p.tech_stack or [])}): {p.description}"
         for p in profile.projects
     ]
+    # Include imported verified GitHub project bullets cleanly without duplicates
+    for b in extra_clean:
+        b_norm = re.sub(r"[^a-z0-9]", "", b.lower())[:32]
+        if not any(b_norm and b_norm in re.sub(r"[^a-z0-9]", "", existing.lower()) for existing in proj_lines):
+            proj_lines.append(b)
     # Also retain extra verified bullets from uploaded text if they are distinct from seeded project lines
     if bullet_lines and len(proj_lines) == 0:
         proj_lines = [f"- {ln.lstrip('-*• ').strip()}" for ln in bullet_lines[:5]]
@@ -247,6 +263,11 @@ def analyze_resume_against_job(
         f"## Certifications\n" + ("\n".join(cert_lines) if cert_lines else "- None listed")
     )
 
+    ats_90_audit = evaluate_ats_90_audit(text, job)
+    for rec in ats_90_audit["recommendations"][:4]:
+        if rec not in suggestions:
+            suggestions.append(rec)
+
     return {
         "atsScore": ats_score,
         "readabilityScore": readability_capped,
@@ -255,11 +276,12 @@ def analyze_resume_against_job(
         "missingKeywords": missing_keywords,
         "weakBullets": weak_bullets[:5],
         "bulletRewrites": bullet_rewrites,
+        "ats90Audit": ats_90_audit,
         "suggestions": suggestions,
         "tailoredDraftMd": tailored_md,
         "integrityNote": (
-            "Strict zero-fabrication mode: tailored draft and rewrite suggestions use only your uploaded resume "
-            "and verified profile records—no invented skills, projects, or metrics."
+            "Strict zero-fabrication mode: tailored draft and rewrite suggestions use only your uploaded resume, "
+            "verified profile records, and extracted GitHub metrics—no invented skills, projects, or metrics."
         ),
     }
 
