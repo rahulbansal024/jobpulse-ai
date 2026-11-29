@@ -1,37 +1,150 @@
 import io
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches, Pt, RGBColor
 from pypdf import PdfReader
 
 from app.models.job import Job
 from app.models.user import Profile
+from app.providers.llm import get_llm_provider
 
 ACTION_VERBS = (
     "built", "designed", "developed", "implemented", "analyzed", "automated",
     "optimized", "created", "led", "reduced", "improved", "deployed", "modeled",
+    "engineered", "migrated", "integrated", "tested", "validated", "queried",
 )
+
+ALLOWED_RESUME_EXTENSIONS = (".pdf", ".docx", ".txt", ".md")
+
+
+def _clean_extracted_lines(lines: List[str]) -> str:
+    cleaned: List[str] = []
+    for ln in lines:
+        norm = re.sub(r"[ \t]+", " ", (ln or "").strip())
+        if norm:
+            cleaned.append(norm)
+    return "\n".join(cleaned).strip()
+
+
+def _keyword_present(keyword: str, text_lower: str) -> bool:
+    kw = (keyword or "").strip().lower()
+    if not kw:
+        return False
+    if len(kw) <= 2 or any(ch in kw for ch in "+#/."):
+        pattern = r"(?<![a-z0-9])" + re.escape(kw) + r"(?![a-z0-9])"
+    else:
+        pattern = r"\b" + re.escape(kw) + r"\b"
+    return bool(re.search(pattern, text_lower))
 
 
 def parse_resume_bytes(data: bytes, filename: str) -> str:
-    """Extract plain text from uploaded PDF, DOCX, or TXT resume files."""
-    lower = filename.lower()
+    """
+    Validate and extract plain text from uploaded .pdf, .docx, .txt, or .md resume files.
+    Rejects unsupported extensions, corrupted signatures, and empty/image-only files cleanly.
+    """
+    lower = (filename or "").lower().strip()
+    if not lower.endswith(ALLOWED_RESUME_EXTENSIONS):
+        raise ValueError("Unsupported file type. Upload a .pdf, .docx, .txt, or .md resume.")
+
     if lower.endswith(".pdf"):
         if not data[:8].startswith(b"%PDF-"):
-            raise ValueError("Invalid PDF signature.")
+            raise ValueError("Invalid PDF file signature.")
         reader = PdfReader(io.BytesIO(data))
-        return "\n".join((p.extract_text() or "").strip() for p in reader.pages).strip()
+        if getattr(reader, "is_encrypted", False):
+            raise ValueError("Encrypted/password-protected PDFs are not supported. Export an unlocked PDF.")
+        extracted = _clean_extracted_lines(
+            [line for page in reader.pages for line in (page.extract_text() or "").splitlines()]
+        )
+        if len(extracted) < 20:
+            provider = get_llm_provider()
+            if provider.is_configured():
+                ocr_text = provider.extract_pdf_text_ocr(data[: 4 * 1024 * 1024])
+                if ocr_text and len(ocr_text.strip()) >= 20:
+                    return ocr_text.strip()
+            raise ValueError(
+                "Could not extract readable text from this PDF (it may be scanned/image-only). "
+                "Please upload a text-selectable PDF or .docx file."
+            )
+        return extracted
 
     if lower.endswith(".docx"):
+        if not data[:4].startswith(b"PK\x03\x04"):
+            raise ValueError("Invalid DOCX archive signature.")
         doc = Document(io.BytesIO(data))
-        lines = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-        return "\n".join(lines)
+        lines: List[str] = []
+        seen_table_rows = set()
+        for p in doc.paragraphs:
+            if p.text.strip():
+                lines.append(p.text.strip())
+        for tbl in doc.tables:
+            for row in tbl.rows:
+                row_vals = [re.sub(r"\s+", " ", cell.text.strip()) for cell in row.cells if cell.text.strip()]
+                if row_vals:
+                    joined = " | ".join(dict.fromkeys(row_vals))
+                    if joined not in seen_table_rows:
+                        seen_table_rows.add(joined)
+                        lines.append(joined)
+        extracted = _clean_extracted_lines(lines)
+        if not extracted:
+            raise ValueError("The uploaded DOCX file appears to be empty.")
+        return extracted
 
-    if lower.endswith(".txt") or lower.endswith(".md"):
-        return data.decode("utf-8", errors="replace").strip()
+    text = data.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise ValueError("The uploaded text resume is empty.")
+    return text
 
-    raise ValueError("Supported resume formats: .pdf, .docx, .txt, .md")
+
+def _build_zero_fabrication_rewrites(
+    bullet_lines: List[str],
+    profile: Profile,
+    covered_keywords: List[str],
+    job: Optional[Job],
+) -> List[Dict[str, Any]]:
+    """
+    Generate honest bullet rewrite suggestions strictly grounded in user's real bullets/projects.
+    Never invents metrics, employers, or skills not present in source experience.
+    """
+    candidates = list(bullet_lines[:4])
+    if not candidates and profile.projects:
+        for proj in profile.projects[:2]:
+            candidates.append(f"- {proj.title}: {proj.description}")
+
+    rewrites: List[Dict[str, Any]] = []
+    role_hint = f"aligned with {job.title}" if job else "for ATS clarity"
+    for raw in candidates[:3]:
+        clean_orig = raw.lstrip("-*• ").strip()
+        words = clean_orig.split()
+        starts_with_action = bool(words) and words[0].lower().rstrip(",:.") in ACTION_VERBS
+        has_number = bool(re.search(r"\d", clean_orig))
+
+        suggested = clean_orig
+        reasons: List[str] = []
+        if not starts_with_action:
+            suggested = f"Built and {clean_orig[0].lower() + clean_orig[1:]}" if len(clean_orig) > 1 else clean_orig
+            reasons.append("Start with a direct action verb")
+        if not has_number:
+            suggested = f"{suggested.rstrip('.')} — verified on [add real dataset size / test count / latency observed]."
+            reasons.append("Add a verified outcome/scale metric from your actual work (placeholder provided)")
+
+        if covered_keywords and not any(k.lower() in clean_orig.lower() for k in covered_keywords[:3]):
+            kw_note = ", ".join(covered_keywords[:2])
+            reasons.append(f"Highlight verified tools ({kw_note}) {role_hint} where actually used")
+
+        if reasons:
+            rewrites.append(
+                {
+                    "original": clean_orig,
+                    "suggested": suggested,
+                    "reason": "; ".join(reasons),
+                    "zeroFabricationRule": "Grounded strictly in your existing bullet; replace bracketed placeholder only with verified facts.",
+                }
+            )
+    return rewrites
 
 
 def analyze_resume_against_job(
@@ -40,24 +153,29 @@ def analyze_resume_against_job(
     job: Job | None = None,
 ) -> Dict[str, Any]:
     """
-    Analyze ATS readability, JD keyword coverage, and bullet quality.
+    Analyze ATS readability, JD keyword coverage, and zero-fabrication bullet rewrites.
     Never invents experience, certifications, skills, or metrics.
     """
     text = (resume_text or "").strip()
     text_lower = text.lower()
 
     # ATS readability checks
-    readability = 60
+    readability = 55
     suggestions: List[str] = []
     if len(text) >= 250:
         readability += 15
     else:
         suggestions.append("Resume text appears short; include structured Education, Skills, and Project details.")
 
-    if any(sec in text_lower for sec in ("education", "skills", "projects")):
+    if any(sec in text_lower for sec in ("education", "skills", "projects", "experience")):
         readability += 15
     else:
-        suggestions.append("Add clear ATS headings: Education, Skills, Projects, Certifications.")
+        suggestions.append("Add clear standard ATS headings: Education, Technical Skills, Projects, Certifications.")
+
+    if re.search(r"(@|\+?\d{10})", text):
+        readability += 5
+    else:
+        suggestions.append("Include a verified email/phone line at the top for recruiter contact parsing.")
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     bullet_lines = [ln for ln in lines if ln.startswith(("-", "*", "•"))]
@@ -68,83 +186,178 @@ def analyze_resume_against_job(
     ]
     if weak_bullets:
         suggestions.append(
-            f"{len(weak_bullets)} bullet(s) lack a strong action verb or measurable outcome — add real metrics you observed (do not fabricate numbers)."
+            f"{len(weak_bullets)} bullet(s) lack a strong action verb or measurable outcome — add real metrics you observed (never fabricate numbers)."
         )
     else:
         readability += 10
 
-    # JD comparison
+    # Transparent JD comparison (only real keywords from selected job)
     missing_keywords: List[str] = []
     covered_keywords: List[str] = []
     keyword_coverage = 100
     if job:
         jd_keywords = list(dict.fromkeys([*(job.required_skills or []), *(job.preferred_skills or [])]))
         for kw in jd_keywords:
-            if kw.lower() in text_lower:
+            if _keyword_present(kw, text_lower):
                 covered_keywords.append(kw)
             else:
                 missing_keywords.append(kw)
-        keyword_coverage = round((len(covered_keywords) / max(len(jd_keywords), 1)) * 100)
+        keyword_coverage = round((len(covered_keywords) / max(len(jd_keywords), 1)) * 100) if jd_keywords else 100
         if missing_keywords:
             suggestions.append(
-                f"Only add missing JD skills ({', '.join(missing_keywords[:4])}) after completing verifiable hands-on practice."
+                f"Missing JD skills ({', '.join(missing_keywords[:5])}) are NOT auto-added to your resume. Add them only after hands-on verification."
             )
 
-    ats_score = min(100, round(readability * 0.5 + keyword_coverage * 0.5))
+    readability_capped = min(100, readability)
+    ats_score = min(100, round(readability_capped * 0.45 + keyword_coverage * 0.55)) if job else readability_capped
 
-    # Build honest tailored Markdown draft strictly from genuine profile data
+    bullet_rewrites = _build_zero_fabrication_rewrites(bullet_lines, profile, covered_keywords, job)
+
+    # Preserve user's verified skills & profile experience — never inject missing JD skills
     edu_lines = [
         f"- **{e.degree}** in {e.specialization} ({e.institution}, {e.graduation_year}) — {e.score_value} {e.score_type}{' (Pursuing)' if e.is_pursuing else ''}"
         for e in profile.educations
     ]
     skill_list = [s.skill_name for s in profile.skills]
+    # Include verified skills already evidenced in uploaded resume
+    for kw in covered_keywords:
+        if kw.lower() not in {s.lower() for s in skill_list}:
+            skill_list.append(kw)
+
     proj_lines = [
         f"- **{p.title}** ({', '.join(p.tech_stack or [])}): {p.description}"
         for p in profile.projects
     ]
+    # Also retain extra verified bullets from uploaded text if they are distinct from seeded project lines
+    if bullet_lines and len(proj_lines) == 0:
+        proj_lines = [f"- {ln.lstrip('-*• ').strip()}" for ln in bullet_lines[:5]]
+
     cert_lines = [f"- {c.name}" for c in profile.certifications]
 
-    target_line = f"Target Role: {job.title} at {job.company}\n\n" if job else ""
+    target_line = f"Target Role: {job.title} | {job.company}\n\n" if job else ""
+    summary_text = profile.headline or "Candidate targeting software, data analytics, and technical roles."
     tailored_md = (
         f"# {profile.full_name}\n"
         f"{profile.city}, {profile.state}, {profile.country} | {profile.phone}\n\n"
         f"{target_line}"
-        f"## Summary\n{profile.headline}\n\n"
-        f"## Education\n" + "\n".join(edu_lines) + "\n\n"
+        f"## Summary\n{summary_text}\n\n"
+        f"## Education\n" + ("\n".join(edu_lines) if edu_lines else "- Add verified degree details") + "\n\n"
         f"## Technical Skills\n{', '.join(skill_list)}\n\n"
-        f"## Projects\n" + "\n".join(proj_lines) + "\n\n"
+        f"## Projects & Experience\n" + ("\n".join(proj_lines) if proj_lines else "- Add verified project bullets") + "\n\n"
         f"## Certifications\n" + ("\n".join(cert_lines) if cert_lines else "- None listed")
     )
 
     return {
         "atsScore": ats_score,
-        "readabilityScore": min(100, readability),
+        "readabilityScore": readability_capped,
         "keywordCoverage": keyword_coverage,
         "coveredKeywords": covered_keywords,
         "missingKeywords": missing_keywords,
         "weakBullets": weak_bullets[:5],
+        "bulletRewrites": bullet_rewrites,
         "suggestions": suggestions,
         "tailoredDraftMd": tailored_md,
-        "integrityNote": "Generated strictly from your verified profile/resume text without inventing experience, skills, or metrics.",
+        "integrityNote": (
+            "Strict zero-fabrication mode: tailored draft and rewrite suggestions use only your uploaded resume "
+            "and verified profile records—no invented skills, projects, or metrics."
+        ),
     }
 
 
-def export_markdown_to_docx_bytes(markdown_text: str) -> bytes:
-    """Render an ATS-friendly plain DOCX document from tailored resume text."""
-    doc = Document()
-    for raw_line in markdown_text.splitlines():
-        line = raw_line.strip()
-        if not line:
+def _add_bottom_border(paragraph) -> None:
+    pPr = paragraph._p.get_or_add_pPr()
+    pBdr = OxmlElement("w:pBdr")
+    bottom = OxmlElement("w:bottom")
+    bottom.set(qn("w:val"), "single")
+    bottom.set(qn("w:sz"), "6")
+    bottom.set(qn("w:space"), "2")
+    bottom.set(qn("w:color"), "CBD5E1")
+    pBdr.append(bottom)
+    pPr.append(pBdr)
+
+
+def _add_formatted_runs(paragraph, text: str, font_size_pt: float, base_color: Optional[RGBColor] = None) -> None:
+    parts = re.split(r"(\*\*.*?\*\*)", text)
+    for part in parts:
+        if not part:
             continue
+        is_bold = part.startswith("**") and part.endswith("**") and len(part) > 4
+        clean_part = part[2:-2] if is_bold else part.replace("**", "")
+        run = paragraph.add_run(clean_part)
+        run.bold = is_bold
+        run.font.name = "Calibri"
+        run.font.size = Pt(font_size_pt)
+        if base_color is not None:
+            run.font.color.rgb = base_color
+
+
+def export_markdown_to_docx_bytes(markdown_text: str) -> bytes:
+    """
+    Render a compact, single-page, single-column ATS-friendly DOCX resume
+    with clean Calibri typography, tight margins, section rules, and no ATS-breaking tables.
+    """
+    doc = Document()
+
+    for section in doc.sections:
+        section.page_width = Inches(8.5)
+        section.page_height = Inches(11.0)
+        section.top_margin = Inches(0.45)
+        section.bottom_margin = Inches(0.45)
+        section.left_margin = Inches(0.55)
+        section.right_margin = Inches(0.55)
+
+    normal_style = doc.styles["Normal"]
+    normal_style.font.name = "Calibri"
+    normal_style.font.size = Pt(10)
+
+    dark_ink = RGBColor(15, 23, 42)
+    muted_ink = RGBColor(71, 85, 105)
+    accent_ink = RGBColor(30, 58, 138)
+
+    lines = [ln.strip() for ln in (markdown_text or "").splitlines() if ln.strip()]
+    for idx, line in enumerate(lines):
         if line.startswith("# "):
-            doc.add_heading(line[2:].strip(), level=1)
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.line_spacing = 1.05
+            run = p.add_run(line[2:].strip())
+            run.bold = True
+            run.font.name = "Calibri"
+            run.font.size = Pt(16)
+            run.font.color.rgb = dark_ink
         elif line.startswith("## "):
-            doc.add_heading(line[3:].strip(), level=2)
-        elif line.startswith("- "):
-            clean = line[2:].replace("**", "")
-            doc.add_paragraph(clean, style="List Bullet")
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(7)
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.keep_with_next = True
+            p.paragraph_format.line_spacing = 1.05
+            run = p.add_run(line[3:].strip().upper())
+            run.bold = True
+            run.font.name = "Calibri"
+            run.font.size = Pt(10.5)
+            run.font.color.rgb = accent_ink
+            _add_bottom_border(p)
+        elif line.startswith(("- ", "* ", "• ")):
+            clean = line[2:].strip()
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Inches(0.18)
+            p.paragraph_format.first_line_indent = Inches(-0.12)
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.line_spacing = 1.08
+            bullet_run = p.add_run("• ")
+            bullet_run.font.name = "Calibri"
+            bullet_run.font.size = Pt(9.5)
+            bullet_run.font.color.rgb = dark_ink
+            _add_formatted_runs(p, clean, 9.5, dark_ink)
         else:
-            doc.add_paragraph(line.replace("**", ""))
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.line_spacing = 1.08
+            is_contact = idx <= 2 and ("|" in line or "@" in line or "Target Role:" in line)
+            _add_formatted_runs(p, line, 9.5 if is_contact else 10.0, muted_ink if is_contact else dark_ink)
 
     buf = io.BytesIO()
     doc.save(buf)

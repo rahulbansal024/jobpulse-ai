@@ -418,7 +418,14 @@ class ApiClient {
     }
   }
 
-  async uploadResumeFile(file: File): Promise<{ id: string; filename: string; parsedText: string } | { error: string }> {
+  async uploadResumeFile(file: File): Promise<{
+    id: string;
+    filename: string;
+    format?: string;
+    charCount?: number;
+    wordCount?: number;
+    parsedText: string;
+  } | { error: string }> {
     if (!(await this.ensureDemoAuth())) {
       return { error: 'Backend API unavailable.' };
     }
@@ -439,10 +446,19 @@ class ApiClient {
   async analyzeResumeBackend(payload: { resumeId?: string; resumeText?: string; jobId?: string }): Promise<{
     resumeId: string;
     atsScore: number;
+    readabilityScore?: number;
     keywordCoverage: number;
+    coveredKeywords?: string[];
     missingKeywords: string[];
+    bulletRewrites?: Array<{
+      original: string;
+      suggested: string;
+      reason: string;
+      zeroFabricationRule: string;
+    }>;
     suggestions: string[];
     tailoredDraftMd: string;
+    integrityNote?: string;
   } | null> {
     if (!(await this.ensureDemoAuth())) return null;
     const res = await fetch(`${API_BASE}/resumes/analyze`, {
@@ -497,6 +513,71 @@ class ApiClient {
     });
     if (!res.ok) return null;
     return res.json();
+  }
+
+  async startMockInterview(jobId: string, roundType = 'Mixed'): Promise<{
+    sessionId: string;
+    roleTitle: string;
+    company: string;
+    roundType: string;
+    turnNumber: number;
+    totalTurns: number;
+    isCompleted: boolean;
+    interviewerMessage: string;
+    category: string;
+    turns: Array<{ turn: number; role: 'interviewer' | 'candidate'; category?: string; text: string }>;
+    provenance: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/interviews/mock/start`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ jobId, roundType }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async submitMockInterviewTurn(
+    sessionId: string,
+    answer: string,
+    finishEarly = false
+  ): Promise<{
+    sessionId: string;
+    coachNote?: string;
+    nextQuestion?: string | null;
+    nextCategory?: string | null;
+    turnNumber: number;
+    totalTurns: number;
+    isCompleted: boolean;
+    turns: Array<{ turn: number; role: 'interviewer' | 'candidate'; category?: string; text: string }>;
+    finalFeedback?: {
+      overallScore: number;
+      technicalAccuracyScore: number;
+      communicationClarityScore: number;
+      turnsCompleted: number;
+      totalTurns: number;
+      strengths: string[];
+      weakAreas: string[];
+      nextSteps: string[];
+    } | null;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/interviews/mock/turn`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ sessionId, answer, finishEarly }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
   }
 
   async draftCoverLetter(jobId: string): Promise<{ coverLetter: string; reviewReminder: string } | null> {

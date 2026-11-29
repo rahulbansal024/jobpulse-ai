@@ -2,6 +2,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.security import get_current_user
 from app.db.seed import create_default_profile_for_user
@@ -10,6 +11,8 @@ from app.engines.interview import (
     draft_cover_letter,
     evaluate_interview_answer,
     generate_interview_pack,
+    process_mock_turn,
+    start_mock_interview,
 )
 from app.engines.mentor_copilot import (
     get_mentor_session,
@@ -58,6 +61,17 @@ class InterviewFeedbackRequest(BaseModel):
 
 class CoverLetterRequest(BaseModel):
     jobId: str
+
+
+class MockInterviewStartRequest(BaseModel):
+    jobId: str
+    roundType: str = "Mixed"
+
+
+class MockInterviewTurnRequest(BaseModel):
+    sessionId: str
+    answer: str = ""
+    finishEarly: bool = False
 
 
 def _get_profile(db: Session, user: User) -> Profile:
@@ -147,7 +161,15 @@ async def upload_resume(
     db.add(rec)
     db.commit()
     db.refresh(rec)
-    return {"id": rec.id, "filename": rec.filename, "parsedText": rec.parsed_text}
+    ext = filename.rsplit(".", 1)[-1].upper() if "." in filename else "TXT"
+    return {
+        "id": rec.id,
+        "filename": rec.filename,
+        "format": ext,
+        "charCount": len(parsed_text),
+        "wordCount": len(parsed_text.split()),
+        "parsedText": parsed_text,
+    }
 
 
 @router.post("/resumes/analyze")
@@ -270,6 +292,98 @@ def interview_feedback(
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     return evaluate_interview_answer(payload.question, payload.answer)
+
+
+@router.post("/interviews/mock/start")
+def start_mock_interview_endpoint(
+    payload: MockInterviewStartRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    job = db.get(Job, payload.jobId)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    profile = _get_profile(db, current_user)
+    state = start_mock_interview(job, profile, payload.roundType)
+
+    session = InterviewSession(
+        user_id=current_user.id,
+        job_id=job.id,
+        role_title=job.title,
+        questions_json=[state],
+        feedback_json=[],
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+
+    first_turn = state["turns"][0]
+    return {
+        "sessionId": session.id,
+        "roleTitle": job.title,
+        "company": job.company,
+        "roundType": state["roundType"],
+        "turnNumber": state["currentTurn"],
+        "totalTurns": state["totalTurns"],
+        "isCompleted": False,
+        "interviewerMessage": first_turn["text"],
+        "category": first_turn["category"],
+        "turns": state["turns"],
+        "provenance": "AI-Generated Practice (Multi-Turn Mock Interview — not claimed as company-specific leaks)",
+    }
+
+
+@router.post("/interviews/mock/turn")
+def mock_interview_turn_endpoint(
+    payload: MockInterviewTurnRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    session = (
+        db.query(InterviewSession)
+        .filter(InterviewSession.id == payload.sessionId, InterviewSession.user_id == current_user.id)
+        .first()
+    )
+    if not session:
+        raise HTTPException(status_code=404, detail="Mock interview session not found.")
+
+    state = dict((session.questions_json or [{}])[0]) if isinstance(session.questions_json, list) and session.questions_json else {}
+    if state.get("isCompleted"):
+        return {
+            "sessionId": session.id,
+            "turnNumber": state.get("currentTurn", 4),
+            "totalTurns": state.get("totalTurns", 4),
+            "isCompleted": True,
+            "turns": state.get("turns", []),
+            "finalFeedback": (session.feedback_json or [None])[0],
+        }
+
+    if not payload.finishEarly and not (payload.answer or "").strip():
+        raise HTTPException(status_code=400, detail="Provide an answer or set finishEarly=true.")
+
+    job = db.get(Job, session.job_id) if session.job_id else None
+    profile = _get_profile(db, current_user)
+    outcome = process_mock_turn(state, payload.answer, job, profile, finish_early=payload.finishEarly)
+
+    session.questions_json = [outcome["state"]]
+    flag_modified(session, "questions_json")
+    if outcome["finalFeedback"]:
+        session.feedback_json = [outcome["finalFeedback"]]
+        flag_modified(session, "feedback_json")
+
+    db.commit()
+
+    return {
+        "sessionId": session.id,
+        "coachNote": outcome["coachNote"],
+        "nextQuestion": outcome["nextQuestion"],
+        "nextCategory": outcome["nextCategory"],
+        "turnNumber": outcome["turnNumber"],
+        "totalTurns": outcome["totalTurns"],
+        "isCompleted": outcome["isCompleted"],
+        "turns": outcome["turns"],
+        "finalFeedback": outcome["finalFeedback"],
+    }
 
 
 @router.post("/applications/cover-letter")

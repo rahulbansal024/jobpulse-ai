@@ -29,6 +29,20 @@ export const ResumeStudioPage: React.FC<ResumeStudioPageProps> = ({
   const [uploadedName, setUploadedName] = useState<string | null>(null);
   const [resumeId, setResumeId] = useState<string | null>(null);
   const [backendSuggestions, setBackendSuggestions] = useState<string[]>([]);
+  const [backendAtsResult, setBackendAtsResult] = useState<{
+    atsScore: number;
+    readabilityScore?: number;
+    keywordCoverage: number;
+    coveredKeywords?: string[];
+    missingKeywords: string[];
+    bulletRewrites?: Array<{
+      original: string;
+      suggested: string;
+      reason: string;
+      zeroFabricationRule: string;
+    }>;
+    integrityNote?: string;
+  } | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   const [resumeText, setResumeText] = useState(
@@ -41,16 +55,28 @@ ${profile.projects.map((p) => `- ${p.title}: ${p.description} [${p.techStack.joi
 Certifications: ${profile.certifications.join('; ')}`
   );
 
-  // Interview & Cover letter state
-  const [interviewQs, setInterviewQs] = useState<
-    { category: string; question: string; guidance: string }[]
+  // Multi-Turn Mock Interview & Cover letter state
+  const [roundType, setRoundType] = useState<'Mixed' | 'Technical' | 'Behavioral'>('Mixed');
+  const [mockSessionId, setMockSessionId] = useState<string | null>(null);
+  const [mockTurns, setMockTurns] = useState<
+    Array<{ turn: number; role: 'interviewer' | 'candidate'; category?: string; text: string }>
   >([]);
-  const [practiceAnswer, setPracticeAnswer] = useState('');
-  const [answerFeedback, setAnswerFeedback] = useState<{
-    clarityScore: number;
+  const [mockTurnNumber, setMockTurnNumber] = useState(0);
+  const [mockTotalTurns, setMockTotalTurns] = useState(4);
+  const [mockCompleted, setMockCompleted] = useState(false);
+  const [mockAnswer, setMockAnswer] = useState('');
+  const [mockCoachNotes, setMockCoachNotes] = useState<string[]>([]);
+  const [mockFinalFeedback, setMockFinalFeedback] = useState<{
+    overallScore: number;
+    technicalAccuracyScore: number;
+    communicationClarityScore: number;
+    turnsCompleted: number;
+    totalTurns: number;
     strengths: string[];
-    improvements: string[];
+    weakAreas: string[];
+    nextSteps: string[];
   } | null>(null);
+  const [mockBusy, setMockBusy] = useState(false);
   const [coverLetter, setCoverLetter] = useState<string | null>(null);
 
   useEffect(() => {
@@ -90,8 +116,11 @@ Certifications: ${profile.certifications.join('; ')}`
       return;
     }
     setResumeId(res.id);
+    setBackendAtsResult(null);
     if (res.parsedText) setResumeText(res.parsedText);
-    setStatusNote(`Parsed "${res.filename}" cleanly via backend PDF/DOCX extractor.`);
+    setStatusNote(
+      `Parsed "${res.filename}" (${res.format ?? 'FILE'} · ${res.wordCount ?? res.parsedText.split(/\s+/).length} words) cleanly via backend PDF/DOCX extractor.`
+    );
   };
 
   const handleRunBackendAnalysis = async () => {
@@ -107,8 +136,11 @@ Certifications: ${profile.certifications.join('; ')}`
     }
     setResumeId(res.resumeId);
     setBackendSuggestions(res.suggestions);
+    setBackendAtsResult(res);
     setResumeText(res.tailoredDraftMd);
-    setStatusNote(`ATS Analysis saved (Score: ${res.atsScore}%). Ready for DOCX export!`);
+    setStatusNote(
+      `ATS Analysis saved (Overall ATS: ${res.atsScore}% · Keywords: ${res.keywordCoverage}%). Ready for single-page DOCX export!`
+    );
   };
 
   const handleExportDocx = async () => {
@@ -186,7 +218,7 @@ Certifications: ${profile.certifications.join('; ')}`
                 <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                   <FileUp className="h-3.5 w-3.5" />
                   {uploadedName ?? 'Upload PDF/DOCX'}
-                  <input type="file" accept=".pdf,.docx,.txt" onChange={handleUpload} className="hidden" />
+                  <input type="file" accept=".pdf,.docx,.txt,.md" onChange={handleUpload} className="hidden" />
                 </label>
                 <button
                   type="button"
@@ -226,19 +258,26 @@ Certifications: ${profile.certifications.join('; ')}`
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    ATS Keyword Coverage
+                    {backendAtsResult ? 'Verified ATS Match Score' : 'ATS Keyword Coverage'}
                   </h2>
-                  <p className="text-[11px] text-slate-500">Target: {targetJob.title}</p>
+                  <p className="text-[11px] text-slate-500">
+                    Target: {targetJob.title}
+                    {backendAtsResult?.readabilityScore !== undefined &&
+                      ` · Readability ${backendAtsResult.readabilityScore}% · Keywords ${backendAtsResult.keywordCoverage}%`}
+                  </p>
                 </div>
-                <MatchRing score={analysis.coveragePct} label="JD Keywords" />
+                <MatchRing
+                  score={backendAtsResult ? backendAtsResult.atsScore : analysis.coveragePct}
+                  label={backendAtsResult ? 'ATS Score' : 'JD Keywords'}
+                />
               </div>
 
               <div className="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
                 <p className="font-semibold text-slate-800 dark:text-slate-100">
-                  Covered Keywords ({analysis.covered.length})
+                  Matched Keywords ({(backendAtsResult?.coveredKeywords ?? analysis.covered).length})
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {analysis.covered.map((k) => (
+                  {(backendAtsResult?.coveredKeywords ?? analysis.covered).map((k) => (
                     <span
                       key={k}
                       className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
@@ -252,11 +291,11 @@ Certifications: ${profile.certifications.join('; ')}`
 
               <div className="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-800/50">
                 <p className="font-semibold text-slate-800 dark:text-slate-100">
-                  Missing JD Keywords ({analysis.missing.length})
+                  Missing JD Keywords ({(backendAtsResult?.missingKeywords ?? analysis.missing).length})
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {analysis.missing.length > 0 ? (
-                    analysis.missing.map((k) => (
+                  {(backendAtsResult?.missingKeywords ?? analysis.missing).length > 0 ? (
+                    (backendAtsResult?.missingKeywords ?? analysis.missing).map((k) => (
                       <span
                         key={k}
                         className="inline-flex items-center gap-1 rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
@@ -270,6 +309,27 @@ Certifications: ${profile.certifications.join('; ')}`
                   )}
                 </div>
               </div>
+
+              {backendAtsResult?.bulletRewrites && backendAtsResult.bulletRewrites.length > 0 && (
+                <div className="rounded-lg border border-indigo-100 bg-indigo-50/40 p-3 text-xs dark:border-indigo-900/50 dark:bg-indigo-950/20">
+                  <p className="font-semibold text-indigo-800 dark:text-indigo-300">
+                    Zero-Fabrication Bullet Rewrites
+                  </p>
+                  <div className="mt-1.5 space-y-2">
+                    {backendAtsResult.bulletRewrites.map((rw, idx) => (
+                      <div key={idx} className="rounded bg-white/80 p-2 dark:bg-slate-900/70">
+                        <p className="text-[11px] text-slate-500 line-through">{rw.original}</p>
+                        <p className="mt-0.5 font-medium text-slate-800 dark:text-slate-100">
+                          {rw.suggested}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-indigo-700 dark:text-indigo-300">
+                          Why: {rw.reason}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-3 text-xs dark:border-blue-900/50 dark:bg-blue-950/20">
                 <p className="font-semibold text-blue-800 dark:text-blue-300">
@@ -286,6 +346,11 @@ Certifications: ${profile.certifications.join('; ')}`
                     <li key={i}>• {s}</li>
                   ))}
                 </ul>
+                {backendAtsResult?.integrityNote && (
+                  <p className="mt-2 border-t border-blue-100 pt-1.5 text-[10px] font-medium text-blue-700 dark:border-blue-900/40 dark:text-blue-300">
+                    {backendAtsResult.integrityNote}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -298,92 +363,224 @@ Certifications: ${profile.certifications.join('; ')}`
             <div className="flex items-center gap-2">
               <MessageSquareText className="h-4 w-4 text-brand-600" />
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Role-Specific Practice Questions — {targetJob.title}
+                Interactive Mock Interviewer — {targetJob.title}
               </h2>
-              <ProvenanceBadge tag="AI Practice" />
+              <ProvenanceBadge tag="AI-Generated Practice" />
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                const pack = !targetJob.id.startsWith('job-')
-                  ? await apiClient.generateInterviewPack(targetJob.id)
-                  : null;
-                if (pack) {
-                  setInterviewQs(pack.questions);
-                } else {
-                  setInterviewQs([
-                    {
-                      category: 'Technical',
-                      question: `How have you applied ${targetJob.requiredSkills[0] ?? 'Python'} in practice, and what edge cases did you handle?`,
-                      guidance: 'Connect directly to a real project you built.',
-                    },
-                    {
-                      category: 'Behavioral (STAR)',
-                      question: 'Describe a debugging challenge you solved systematically.',
-                      guidance: 'Use Situation -> Task -> Action -> Verified Result.',
-                    },
-                  ]);
-                }
-              }}
-              className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
-            >
-              Generate Questions
-            </button>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={roundType}
+                onChange={(e) => setRoundType(e.target.value as typeof roundType)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="Mixed">Mixed (4 Turns)</option>
+                <option value="Technical">Technical Deep-Dive</option>
+                <option value="Behavioral">Behavioral (STAR)</option>
+              </select>
+              <button
+                type="button"
+                disabled={mockBusy}
+                onClick={async () => {
+                  setMockBusy(true);
+                  setMockFinalFeedback(null);
+                  setMockCoachNotes([]);
+                  setMockAnswer('');
+                  setMockCompleted(false);
+                  const res = !targetJob.id.startsWith('job-')
+                    ? await apiClient.startMockInterview(targetJob.id, roundType)
+                    : null;
+                  setMockBusy(false);
+                  if (res) {
+                    setMockSessionId(res.sessionId);
+                    setMockTurns(res.turns);
+                    setMockTurnNumber(res.turnNumber);
+                    setMockTotalTurns(res.totalTurns);
+                  } else {
+                    setMockSessionId('local-mock');
+                    setMockTurnNumber(1);
+                    setMockTotalTurns(4);
+                    setMockTurns([
+                      {
+                        turn: 1,
+                        role: 'interviewer',
+                        category: 'Technical Core',
+                        text: `How have you applied ${targetJob.requiredSkills[0] ?? 'Python'} in a real project, and what edge cases did you verify?`,
+                      },
+                    ]);
+                  }
+                }}
+                className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+              >
+                {mockTurns.length > 0 ? 'Restart Mock Interview' : 'Start Mock Interview'}
+              </button>
+            </div>
           </div>
 
-          {interviewQs.length > 0 && (
-            <div className="space-y-2.5">
-              {interviewQs.map((q, idx) => (
-                <div key={idx} className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/50">
-                  <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-700">
-                    {q.category}
+          {mockTurns.length === 0 ? (
+            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/50 dark:text-slate-300">
+              Start a 4-turn interactive mock interview tailored to <strong>{targetJob.title}</strong>. After your answers, you receive structured scoring on technical accuracy, communication clarity, weak areas, and next steps.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+                <span>
+                  {mockCompleted
+                    ? `Completed (${mockFinalFeedback?.turnsCompleted ?? mockTurnNumber}/${mockTotalTurns} turns)`
+                    : `Turn ${mockTurnNumber} of ${mockTotalTurns}`}
+                </span>
+                {mockCoachNotes.length > 0 && (
+                  <span className="text-indigo-600 dark:text-indigo-400">
+                    Latest Coach Note: {mockCoachNotes[mockCoachNotes.length - 1]}
                   </span>
-                  <p className="mt-1 font-semibold text-slate-900 dark:text-white">{q.question}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Tip: {q.guidance}</p>
-                </div>
-              ))}
-
-              <div className="pt-2">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Practice Your Answer for Feedback
-                </label>
-                <textarea
-                  rows={3}
-                  value={practiceAnswer}
-                  onChange={(e) => setPracticeAnswer(e.target.value)}
-                  placeholder="Type your response to Question 1..."
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const fb = await apiClient.evaluateInterviewAnswer(
-                      interviewQs[0].question,
-                      practiceAnswer
-                    );
-                    if (fb) {
-                      setAnswerFeedback(fb);
-                    } else {
-                      const words = practiceAnswer.trim().split(/\s+/).filter(Boolean).length;
-                      setAnswerFeedback({
-                        clarityScore: Math.min(92, 55 + Math.floor(words / 2)),
-                        strengths: [words >= 30 ? 'Good level of detail.' : 'Concise answer.'],
-                        improvements: ['Include concrete verification steps or observed metrics from your project.'],
-                      });
-                    }
-                  }}
-                  className="mt-2 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
-                >
-                  Evaluate Answer
-                </button>
-                {answerFeedback && (
-                  <div className="mt-2 rounded-lg bg-emerald-50/60 p-3 text-xs text-slate-700 dark:bg-emerald-950/30 dark:text-slate-200">
-                    <p className="font-semibold">Clarity Score: {answerFeedback.clarityScore}%</p>
-                    <p>Strengths: {answerFeedback.strengths.join(' ')}</p>
-                    <p>Improvements: {answerFeedback.improvements.join(' ')}</p>
-                  </div>
                 )}
               </div>
+
+              <div className="max-h-72 space-y-2.5 overflow-y-auto rounded-xl border border-slate-100 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                {mockTurns.map((t, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex ${t.role === 'candidate' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                        t.role === 'candidate'
+                          ? 'bg-brand-600 text-white'
+                          : 'border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      <div className="mb-0.5 text-[10px] font-bold opacity-75">
+                        {t.role === 'candidate'
+                          ? `You (Turn ${t.turn})`
+                          : `Interviewer · ${t.category ?? `Turn ${t.turn}`}`}
+                      </div>
+                      {t.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {!mockCompleted && (
+                <div className="space-y-2">
+                  <textarea
+                    rows={3}
+                    value={mockAnswer}
+                    onChange={(e) => setMockAnswer(e.target.value)}
+                    placeholder={`Answer Turn ${mockTurnNumber} with concrete technical reasoning and verified outcomes...`}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={mockBusy || !mockAnswer.trim()}
+                      onClick={async () => {
+                        const ans = mockAnswer.trim();
+                        if (!ans || !mockSessionId) return;
+                        setMockBusy(true);
+                        setMockAnswer('');
+                        if (mockSessionId !== 'local-mock') {
+                          const res = await apiClient.submitMockInterviewTurn(mockSessionId, ans, false);
+                          setMockBusy(false);
+                          if (res) {
+                            setMockTurns(res.turns);
+                            setMockTurnNumber(res.turnNumber);
+                            setMockTotalTurns(res.totalTurns);
+                            setMockCompleted(res.isCompleted);
+                            if (res.coachNote) setMockCoachNotes((prev) => [...prev, res.coachNote!]);
+                            if (res.finalFeedback) setMockFinalFeedback(res.finalFeedback);
+                          }
+                        } else {
+                          setMockBusy(false);
+                          setMockTurns((prev) => [
+                            ...prev,
+                            { turn: mockTurnNumber, role: 'candidate', text: ans },
+                          ]);
+                          setMockCompleted(true);
+                          setMockFinalFeedback({
+                            overallScore: 76,
+                            technicalAccuracyScore: 78,
+                            communicationClarityScore: 74,
+                            turnsCompleted: 1,
+                            totalTurns: 4,
+                            strengths: ['Direct response grounded in coursework/projects.'],
+                            weakAreas: ['Connect backend FastAPI for full 4-turn adaptive scoring.'],
+                            nextSteps: ['Elaborate on verified edge cases and testing metrics.'],
+                          });
+                        }
+                      }}
+                      className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+                    >
+                      {mockBusy ? 'Evaluating...' : 'Submit Answer'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={mockBusy || mockSessionId === 'local-mock'}
+                      onClick={async () => {
+                        if (!mockSessionId || mockSessionId === 'local-mock') return;
+                        setMockBusy(true);
+                        const res = await apiClient.submitMockInterviewTurn(mockSessionId, mockAnswer.trim(), true);
+                        setMockAnswer('');
+                        setMockBusy(false);
+                        if (res) {
+                          setMockTurns(res.turns);
+                          setMockCompleted(true);
+                          if (res.finalFeedback) setMockFinalFeedback(res.finalFeedback);
+                        }
+                      }}
+                      className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                    >
+                      End & Get Scorecard
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {mockFinalFeedback && (
+                <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                      Final Mock Interview Scorecard
+                    </h3>
+                    <div className="flex flex-wrap gap-2 font-bold">
+                      <span className="rounded bg-white px-2 py-0.5 text-brand-700 dark:bg-slate-900 dark:text-blue-300">
+                        Overall: {mockFinalFeedback.overallScore}%
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 text-emerald-700 dark:bg-slate-900 dark:text-emerald-300">
+                        Technical: {mockFinalFeedback.technicalAccuracyScore}%
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 text-indigo-700 dark:bg-slate-900 dark:text-indigo-300">
+                        Clarity: {mockFinalFeedback.communicationClarityScore}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+                    <div>
+                      <p className="font-semibold text-slate-800 dark:text-slate-100">Strengths</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600 dark:text-slate-300">
+                        {mockFinalFeedback.strengths.map((s, i) => (
+                          <li key={i}>{s}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-amber-800 dark:text-amber-300">Weak Areas</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600 dark:text-slate-300">
+                        {mockFinalFeedback.weakAreas.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-blue-800 dark:text-blue-300">Next Steps</p>
+                      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-slate-600 dark:text-slate-300">
+                        {mockFinalFeedback.nextSteps.map((n, i) => (
+                          <li key={i}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
