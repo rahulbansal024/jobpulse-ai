@@ -12,13 +12,15 @@ venv/
 
 # Environment & Secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Uploads & Local DB
 backend/uploads/
 *.db
+*.sqlite
 *.sqlite3
+*.log
 
 # OS / Editor
 .DS_Store

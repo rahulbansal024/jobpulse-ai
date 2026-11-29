@@ -162,3 +162,19 @@ def test_rate_limiter_enforces_limit(client: TestClient, monkeypatch):
         assert limited_client.get("/health").status_code == 200
         blocked = limited_client.get("/health")
         assert blocked.status_code == 429
+
+
+def test_production_postgres_url_and_cors_parsing():
+    from app.core.config import Settings, normalize_database_url
+
+    assert normalize_database_url("sqlite:///./jobpulse_dev.db") == "sqlite:///./jobpulse_dev.db"
+
+    supa_norm = normalize_database_url("postgres://user:pass@db.example.supabase.co:5432/postgres")
+    assert supa_norm.startswith("postgresql+psycopg://user:pass@db.example.supabase.co:5432/postgres")
+    assert "sslmode=require" in supa_norm
+
+    local_pg = normalize_database_url("postgresql://postgres:postgres@localhost:5432/jobpulse")
+    assert local_pg == "postgresql+psycopg://postgres:postgres@localhost:5432/jobpulse"
+
+    parsed = Settings._parse_cors_origins("https://jobpulse.vercel.app/, http://localhost:5173 ")
+    assert parsed == ["https://jobpulse.vercel.app", "http://localhost:5173"]

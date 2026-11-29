@@ -1,7 +1,35 @@
+import json
 import secrets
 from functools import lru_cache
-from typing import List
+from typing import Any, List
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def normalize_database_url(raw_url: str) -> str:
+    """
+    Normalize local SQLite and production PostgreSQL (Supabase/Render) connection strings.
+    - Rewrites postgres:// and postgresql:// to postgresql+psycopg:// for psycopg v3.
+    - Appends sslmode=require for remote PostgreSQL hosts when sslmode is not already specified.
+    """
+    url = (raw_url or "").strip()
+    if not url or url.startswith("sqlite"):
+        return url or "sqlite:///./jobpulse_dev.db"
+
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme.startswith("postgresql") and host and host not in ("localhost", "127.0.0.1", "postgres", "db"):
+        query_items = dict(parse_qsl(parsed.query, keep_blank_values=True))
+        if "sslmode" not in query_items:
+            query_items["sslmode"] = "require"
+            url = urlunparse(parsed._replace(query=urlencode(query_items)))
+    return url
 
 
 class Settings(BaseSettings):
@@ -43,12 +71,34 @@ class Settings(BaseSettings):
     email_from: str = "noreply@jobpulse.local"
     email_to: str = ""
 
-    # CORS origins for Vite frontend
+    # CORS origins for Vite frontend (accepts JSON array or comma-separated URLs)
     cors_origins: List[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:4173",
     ]
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _normalize_db_url(cls, val: str) -> str:
+        return normalize_database_url(val)
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, val: Any) -> List[str]:
+        if isinstance(val, str):
+            raw = val.strip()
+            if raw.startswith("["):
+                try:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, list):
+                        return [str(o).strip().rstrip("/") for o in parsed if str(o).strip()]
+                except ValueError:
+                    pass
+            return [part.strip().rstrip("/") for part in raw.split(",") if part.strip()]
+        if isinstance(val, list):
+            return [str(o).strip().rstrip("/") for o in val if str(o).strip()]
+        return ["http://localhost:5173"]
 
     model_config = SettingsConfigDict(
         env_file=".env",
