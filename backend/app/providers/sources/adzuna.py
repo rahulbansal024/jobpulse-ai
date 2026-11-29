@@ -11,6 +11,7 @@ class AdzunaIndiaSource(BaseJobSource):
     source_type = "authorized_api"
     base_url = "https://api.adzuna.com/v1/api/jobs/in/search/1"
     requires_auth = True
+    quota_protected = True
 
     def fetch_jobs(self, query: str = "data analyst", limit: int = 15) -> SourceFetchResult:
         settings = get_settings()

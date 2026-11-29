@@ -13,9 +13,15 @@ scheduler = BackgroundScheduler()
 def _scheduled_discovery_job() -> None:
     try:
         with SessionLocal() as db:
-            res = run_discovery_pipeline(db, query="data analyst", limit_per_source=5)
+            # Protect Adzuna 25-call quota: scheduled runs exclude quota-limited sources
+            res = run_discovery_pipeline(
+                db,
+                query="data analyst",
+                limit_per_source=5,
+                include_quota_sources=False,
+            )
             logger.info(
-                "Scheduled discovery completed: %d inserted, %d merged",
+                "Scheduled discovery completed (quota-protected): %d inserted, %d merged",
                 res["total_inserted"],
                 res["total_merged"],
             )

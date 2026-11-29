@@ -20,6 +20,7 @@ router = APIRouter(tags=["Discovery & Trust"])
 class DiscoveryRunRequest(BaseModel):
     query: str = Field(default="data analyst", max_length=120)
     limit_per_source: int = Field(default=10, ge=1, le=25)
+    include_quota_sources: bool = True
 
 
 class IngestUrlRequest(BaseModel):
@@ -66,6 +67,7 @@ def run_discovery(
         db=db,
         query=payload.query,
         limit_per_source=payload.limit_per_source,
+        include_quota_sources=payload.include_quota_sources,
     )
 
 

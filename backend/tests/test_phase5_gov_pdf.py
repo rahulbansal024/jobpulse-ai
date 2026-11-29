@@ -123,3 +123,105 @@ def test_gov_pdf_upload_extraction_and_qa(client: TestClient):
         headers=headers,
     )
     assert bad.status_code == 400
+
+
+def test_gov_html_parser_and_no_fabrication():
+    from app.providers.sources.gov_rss import _parse_public_html_notices
+
+    sample_html = """
+    <html><body>
+      <a href="/login">Candidate Login Portal</a>
+      <a href="/index.php/specialist-officers/">CRP Specialist Officers IT Officer Recruitment</a>
+      <a href="/careers/scientist-sc.html">Advt No. ISRO:ICRB:2026 Recruitment of Scientist/Engineer SC</a>
+    </body></html>
+    """
+    items = _parse_public_html_notices(
+        sample_html,
+        label="IBPS Official Portal",
+        org="IBPS",
+        category="Banking Recruitment",
+        base_url="https://www.ibps.in/",
+        query="data analyst",
+        limit=5,
+    )
+    assert len(items) == 2
+    assert all("Login" not in item["title"] for item in items)
+    assert items[0]["official_apply_url"].startswith("https://www.ibps.in/")
+    assert items[0]["provenance"] == "Official Portal Ref"
+
+
+def test_scanned_pdf_ocr_fallback_and_unverified_handling(client: TestClient, monkeypatch):
+    from app.engines import pdf_ocr
+
+    # Empty-text PDF simulates a scanned image-only PDF
+    scanned_pdf = _build_minimal_pdf([""])
+
+    class _NoOcrProvider:
+        def is_configured(self):
+            return False
+
+    monkeypatch.setattr(pdf_ocr, "_try_local_tesseract_ocr", lambda _d: None)
+    monkeypatch.setattr(pdf_ocr, "get_llm_provider", lambda: _NoOcrProvider())
+
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+    res = client.post(
+        "/api/v1/gov-notifications/analyze-pdf",
+        files={"file": ("scanned_notice.pdf", scanned_pdf, "application/pdf")},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ocrStatus"] == "scanned_pdf_ocr_unavailable"
+    assert "deadline" in body["unverifiedFields"]
+    assert "Unverified" in body["extractedOfficial"]["deadline"]
+
+    # Now test OCR fallback path when Gemini/OCR returns transcribed text
+    class _MockOcrProvider:
+        def is_configured(self):
+            return True
+
+        def extract_pdf_text(self, _data):
+            return "--- PAGE 1 ---\nOrganization: ISRO\nPost Name: Scientist Engineer SC\nLast Date: 15-01-2027"
+
+        def generate_text(self, *_a, **_kw):
+            class _R:
+                text = "ISRO recruitment for Scientist Engineer SC; closing date 15-01-2027."
+            return _R()
+
+    monkeypatch.setattr(pdf_ocr, "get_llm_provider", lambda: _MockOcrProvider())
+    res2 = client.post(
+        "/api/v1/gov-notifications/analyze-pdf",
+        files={"file": ("scanned_isro.pdf", scanned_pdf, "application/pdf")},
+        headers=headers,
+    )
+    assert res2.status_code == 200
+    body2 = res2.json()
+    assert body2["ocrUsed"] is True
+    assert body2["ocrStatus"] == "gemini_multimodal_ocr"
+    assert "ISRO" in body2["extractedOfficial"]["organization"]
+    assert body2["extractedOfficial"]["deadline"] == "15-01-2027"
+
+
+def test_scheduled_discovery_protects_adzuna_quota(client: TestClient):
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+
+    # Test pipeline directly with stub + AdzunaIndiaSource under include_quota_sources=False
+    from app.providers.sources.adzuna import AdzunaIndiaSource
+    from app.services.discovery_service import run_discovery_pipeline
+
+    # Trigger via API with include_quota_sources=false (mirrors scheduled job behavior)
+    # Use a test-safe source list via service call to avoid external network calls in pytest
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        report = run_discovery_pipeline(
+            db,
+            query="data analyst",
+            limit_per_source=2,
+            sources=[AdzunaIndiaSource()],
+            include_quota_sources=False,
+        )
+    assert report["sources"][0]["status"] == "skipped_quota_protection"
+    assert report["sources"][0]["fetched"] == 0

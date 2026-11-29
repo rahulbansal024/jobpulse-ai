@@ -59,6 +59,7 @@ def run_discovery_pipeline(
     query: str = "data analyst",
     limit_per_source: int = 10,
     sources: Optional[List[BaseJobSource]] = None,
+    include_quota_sources: bool = True,
 ) -> Dict[str, Any]:
     """Run enabled compliant sources, normalize, deduplicate, and return transparent per-source report."""
     active_sources = sources if sources is not None else ALL_SOURCES
@@ -70,6 +71,20 @@ def run_discovery_pipeline(
     total_merged = 0
 
     for src in active_sources:
+        if not include_quota_sources and getattr(src, "quota_protected", False):
+            reports.append(
+                {
+                    "source": src.name,
+                    "source_type": src.source_type,
+                    "status": "skipped_quota_protection",
+                    "fetched": 0,
+                    "inserted": 0,
+                    "merged": 0,
+                    "message": "Skipped in background schedule to protect test API quota (run manually to include).",
+                }
+            )
+            continue
+
         res = src.fetch_jobs(query=search_term, limit=limit_per_source)
         inserted = 0
         merged = 0

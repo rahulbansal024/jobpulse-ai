@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 from typing import Any, Dict
@@ -67,3 +68,32 @@ class GeminiProvider(BaseLLMProvider):
             structured=_try_parse_json(text),
             used_fallback=False,
         )
+
+    def extract_pdf_text(self, pdf_bytes: bytes) -> str:
+        """Use Gemini multimodal PDF reading as OCR fallback for scanned notifications."""
+        if not self.is_configured() or len(pdf_bytes) > 6_000_000:
+            return ""
+        b64 = base64.b64encode(pdf_bytes).decode("ascii")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent"
+        payload = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "text": (
+                                "Transcribe only the visible text from this government notification PDF, "
+                                "prefixing each page with '--- PAGE N ---'. Do not invent or guess illegible text."
+                            )
+                        },
+                        {"inlineData": {"mimeType": "application/pdf", "data": b64}},
+                    ],
+                }
+            ]
+        }
+        with httpx.Client(timeout=45.0) as client:
+            resp = client.post(url, headers={"x-goog-api-key": self.api_key}, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])
+        return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()

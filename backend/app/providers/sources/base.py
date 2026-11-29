@@ -18,6 +18,7 @@ class BaseJobSource(ABC):
     source_type: str
     base_url: str
     requires_auth: bool = False
+    quota_protected: bool = False
 
     @abstractmethod
     def fetch_jobs(self, query: str = "", limit: int = 15) -> SourceFetchResult:
