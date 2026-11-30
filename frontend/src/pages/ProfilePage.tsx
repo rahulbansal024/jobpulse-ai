@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, RotateCcw, Save, X } from 'lucide-react';
-import { MatchWeights, UserProfile } from '../types';
+import { GraduationCap, Plus, RotateCcw, Save, X } from 'lucide-react';
+import { EducationTier, MatchWeights, UserProfile } from '../types';
 import { DEFAULT_USER_PROFILE } from '../data/defaultProfile';
+import { EDUCATION_TIERS } from '../utils/jobFilters';
 
 interface ProfilePageProps {
   profile: UserProfile;
@@ -60,6 +61,22 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     });
   };
 
+  const activeTiers: EducationTier[] =
+    draft.educationTiers && draft.educationTiers.length > 0
+      ? draft.educationTiers
+      : EDUCATION_TIERS;
+
+  const toggleTier = (tier: EducationTier) => {
+    const exists = activeTiers.includes(tier);
+    const next = exists
+      ? activeTiers.filter((t) => t !== tier)
+      : [...activeTiers, tier];
+    setDraft({
+      ...draft,
+      educationTiers: next.length > 0 ? next : [tier],
+    });
+  };
+
   return (
     <form onSubmit={handleSave} className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -99,6 +116,53 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           Profile updated! All job match scores and eligibility gates recalculated.
         </div>
       )}
+
+      {/* Multi-Level Education Eligibility Tiers */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <GraduationCap className="h-4 w-4 text-brand-600" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Multi-Level Education Eligibility ({activeTiers.length}/4 Enabled)
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDraft({ ...draft, educationTiers: [...EDUCATION_TIERS] })}
+            className="text-xs font-semibold text-brand-600 hover:underline dark:text-blue-400"
+          >
+            Enable All 4 Levels
+          </button>
+        </div>
+        <p className="mt-1 text-xs text-slate-500">
+          Select every qualification level you want included in Gov & Private job matching. Listings across all selected levels remain prioritized by your computer, data, and IT skills.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {EDUCATION_TIERS.map((tier) => {
+            const selected = activeTiers.includes(tier);
+            return (
+              <button
+                key={tier}
+                type="button"
+                onClick={() => toggleTier(tier)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  selected
+                    ? 'border-brand-600 bg-blue-50 text-brand-700 dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  readOnly
+                  className="pointer-events-none h-3.5 w-3.5 rounded border-slate-300 text-brand-600"
+                />
+                {tier}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Personal & Education */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

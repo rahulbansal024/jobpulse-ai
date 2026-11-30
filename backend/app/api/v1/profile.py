@@ -14,6 +14,7 @@ from app.models.user import (
     UserSkill,
 )
 from app.schemas.profile import (
+    DEFAULT_EDUCATION_TIERS,
     EducationSchema,
     GitHubUrlPatch,
     MatchWeightsSchema,
@@ -73,6 +74,11 @@ def _serialize_profile(profile: Profile, email: str) -> ProfilePayload:
         workModes=prefs.work_modes if prefs else [],
         sectorPreference=prefs.sector_preference if prefs else "Both",
         minSalaryLpa=prefs.min_salary_lpa if prefs else 4.5,
+        educationTiers=(
+            list(prefs.education_tiers)
+            if prefs and prefs.education_tiers
+            else list(DEFAULT_EDUCATION_TIERS)
+        ),
         weights=weights,
     )
 
@@ -162,6 +168,7 @@ def update_profile(
     profile.preferences.work_modes = payload.workModes
     profile.preferences.sector_preference = payload.sectorPreference
     profile.preferences.min_salary_lpa = payload.minSalaryLpa
+    profile.preferences.education_tiers = payload.educationTiers or list(DEFAULT_EDUCATION_TIERS)
     profile.preferences.match_weights = payload.weights.model_dump()
 
     db.commit()

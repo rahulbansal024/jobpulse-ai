@@ -21,6 +21,17 @@ export type ProvenanceTag =
 
 export type SectorType = 'Private' | 'Government' | 'PSU' | 'Banking';
 
+export type EducationTier =
+  | '10th Pass'
+  | '12th Pass'
+  | 'Graduation (Any Degree)'
+  | 'MCA / CS-IT';
+
+export type GovRegion =
+  | 'All India'
+  | 'Rajasthan RPSC & RSSB'
+  | 'Central & Banking';
+
 export type EmploymentType =
   | 'Full-time'
   | 'Internship'
@@ -122,6 +133,7 @@ export interface UserProfile {
   workModes: WorkMode[];
   sectorPreference: 'Both' | 'Private' | 'Government';
   minSalaryLpa: number;
+  educationTiers?: EducationTier[];
   weights: MatchWeights;
 }
 
@@ -153,6 +165,8 @@ export interface JobRecord {
   expMaxYears: number;
   fresherEligible: boolean;
   degreeRequirements: string[];
+  educationTier?: EducationTier;
+  region?: string;
   minPercentageOrCgpa?: string;
   requiredSkills: string[];
   preferredSkills: string[];
@@ -195,15 +209,25 @@ export interface JobRecord {
     citation: string;
   };
   syllabusTopics?: {
+    moduleId?: string;
     subject: string;
+    weightage?: string;
     topics: string[];
     isEstimated: boolean;
+    resourceLinks?: {
+      title: string;
+      provider: string;
+      type: string;
+      url: string;
+    }[];
   }[];
   interviewFocus?: string[];
 }
 
 export interface MatchResult {
   overallScore: number;
+  skillRelevanceScore?: number;
+  educationTier?: EducationTier;
   skillsScore: number;
   educationScore: number;
   experienceScore: number;

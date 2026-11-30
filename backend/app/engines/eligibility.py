@@ -9,11 +9,12 @@ def _parse_age_range(age_limit: str | None) -> tuple[int | None, int | None]:
     if not age_limit:
         return (None, None)
     nums = [int(n) for n in re.findall(r"\b(\d{2})\b", age_limit)]
-    if len(nums) >= 2:
-        return (nums[0], nums[1])
-    if len(nums) == 1:
-        return (18, nums[0])
-    return (None, None)
+    if not nums:
+        return (None, None)
+    low = age_limit.lower()
+    if "up to" in low or "upto" in low or "max" in low or len(nums) == 1:
+        return (18, max(nums))
+    return (nums[0], max(nums[1:]))
 
 
 def evaluate_backend_eligibility(job: Job, profile: Profile) -> Dict[str, Any]:
@@ -27,6 +28,9 @@ def evaluate_backend_eligibility(job: Job, profile: Profile) -> Dict[str, Any]:
     missing_info: List[str] = []
 
     primary_edu = profile.educations[0] if profile.educations else None
+    completed_edus = [e for e in profile.educations if not e.is_pursuing]
+    all_edu_text = " ".join(f"{e.degree} {e.specialization}" for e in profile.educations).lower()
+    completed_edu_text = " ".join(f"{e.degree} {e.specialization}" for e in completed_edus).lower()
     degree_label = (
         f"{primary_edu.degree} ({primary_edu.specialization})"
         + (" - Pursuing" if primary_edu.is_pursuing else "")
@@ -35,24 +39,35 @@ def evaluate_backend_eligibility(job: Job, profile: Profile) -> Dict[str, Any]:
     )
 
     degree_reqs = list(job.degree_requirements or [])
+    job_tier = getattr(job, "education_tier", None) or "Graduation (Any Degree)"
+    is_lower_tier = job_tier in ("10th Pass", "12th Pass", "Graduation (Any Degree)")
+
     degree_ok = True
-    if degree_reqs and primary_edu:
-        u_deg = f"{primary_edu.degree} {primary_edu.specialization}".lower()
-        degree_ok = any(
-            req.lower() in u_deg
-            or ("mca" in req.lower() and "mca" in u_deg)
-            or ("any graduate" in req.lower())
-            or ("relevant" in req.lower())
-            or ("computer" in req.lower() and ("mca" in u_deg or "bca" in u_deg or "cs" in u_deg or "ai" in u_deg))
-            for req in degree_reqs
-        )
-    elif degree_reqs and not primary_edu:
+    if degree_reqs and profile.educations:
+        if is_lower_tier and (completed_edus or any(k in all_edu_text for k in ("bca", "b.tech", "b.sc", "mca", "b.a", "b.com", "graduate"))):
+            degree_ok = True
+        else:
+            degree_ok = any(
+                req.lower() in all_edu_text
+                or ("mca" in req.lower() and "mca" in all_edu_text)
+                or ("any graduate" in req.lower())
+                or ("graduation" in req.lower())
+                or ("10th" in req.lower())
+                or ("12th" in req.lower())
+                or ("relevant" in req.lower())
+                or ("computer" in req.lower() and ("mca" in all_edu_text or "bca" in all_edu_text or "cs" in all_edu_text or "ai" in all_edu_text))
+                for req in degree_reqs
+            )
+    elif degree_reqs and not profile.educations:
         degree_ok = False
 
     # Government notifications require degree completion before cutoff date
     is_gov = job.sector != "Private"
     deg_gate_result: Any = degree_ok
-    if is_gov and primary_edu and primary_edu.is_pursuing:
+    requires_mca_or_pg = job_tier == "MCA / CS-IT" or any(
+        "mca" in r.lower() or "post graduate" in r.lower() for r in degree_reqs
+    )
+    if is_gov and primary_edu and primary_edu.is_pursuing and (requires_mca_or_pg or not completed_edu_text):
         deg_gate_result = "unclear"
         conditions.append(
             "Final degree/provisional passing certificate must be declared on or before official closing date."

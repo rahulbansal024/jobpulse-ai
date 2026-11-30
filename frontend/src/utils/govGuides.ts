@@ -162,6 +162,53 @@ const GUIDES: Record<string, GovPortalGuide> = {
     ],
     documentsChecklist: COMMON_DOCS,
   },
+  CDAC: {
+    portalName: 'C-DAC Careers Portal (cdac.in/careers)',
+    defaultFee: '₹0 – ₹500 (post-dependent; many Project Engineer roles have zero fee)',
+    defaultAge: 'Up to 35 / 37 years (post-dependent; verify official C-DAC advt)',
+    defaultSelection: ['Shortlisting / Written Test', 'Technical Interview'],
+    defaultStages: ['Technical Screening', 'Technical & HR Interview'],
+    howToApplySteps: [
+      'Open https://www.cdac.in/index.aspx?id=current_jobs and filter by centre (Pune, Bengaluru, Delhi, Jaipur, Noida).',
+      'Select the active Project Engineer / Technical Officer post matching MCA / B.Tech (CS/IT).',
+      'Register via email OTP, enter semester marks, upload resume PDF, photo & signature, and submit.',
+      'Save the C-DAC Application Reference Number for interview updates.',
+    ],
+    documentsChecklist: [...COMMON_DOCS, 'Updated Technical Resume (PDF)'],
+  },
+  PSU: {
+    portalName: 'Official PSU Recruitment Portal (NTPC / IOCL / ONGC / BHEL)',
+    defaultFee: '₹300 – ₹500 (Gen/OBC/EWS) · Exempt for SC/ST/PwBD/Ex-SM',
+    defaultAge: 'Up to 27 – 30 years (Executive Trainee / Officer; check PSU PDF)',
+    defaultSelection: ['GATE CS / CBT Technical Exam', 'Group Discussion & Personal Interview'],
+    defaultStages: ['CBT / GATE Shortlisting', 'GD & Technical Interview', 'Medical & DV'],
+    howToApplySteps: [
+      'Open the official PSU career portal (careers.ntpc.co.in, iocl.com, ongcindia.com) and verify active IT Officer advertisement.',
+      'Confirm whether the cycle uses GATE CS score or an independent CBT Computer Science test.',
+      'Register, enter 10th/12th/Graduation/MCA marks, upload photo, signature & category certificate, and pay fee online.',
+      'Download and archive the locked PSU Application Slip.',
+    ],
+    documentsChecklist: [...COMMON_DOCS, 'GATE CS Scorecard (if GATE-based shortlisting applies)'],
+  },
+  COURT: {
+    portalName: 'High Court / District Court Recruitment Portal (hcraj.nic.in / ecourts.gov.in)',
+    defaultFee: '₹500 – ₹750 (Gen) · ₹400 – ₹500 (OBC/EWS/SC/ST)',
+    defaultAge: '18 – 40 years (check official High Court notification)',
+    defaultSelection: ['Written Screening Test', 'Computer Efficiency Test / Interview', 'Document Verification'],
+    defaultStages: ['Written Exam', 'Computer / Skill Test', 'DV'],
+    howToApplySteps: [
+      'Open the official High Court recruitment portal (https://hcraj.nic.in/) and read the post notification.',
+      'Complete candidate registration with Aadhaar/Photo ID and active mobile number.',
+      'Enter 10th/12th/Computer certificate (RSCIT/COPA) details, upload photo & signature, and submit.',
+      'Keep the application PDF and original certificates ready for skill/DV rounds.',
+    ],
+    documentsChecklist: [
+      '10th & 12th Mark Sheets / Certificates (DOB verification)',
+      'RSCIT / CCC / COPA / Computer Operations Certificate (if notified)',
+      'Recent Passport-Size Photograph & Scanned Signature',
+      'Valid Government Photo ID & Domicile Certificate',
+    ],
+  },
 };
 
 const DEFAULT_GUIDE: GovPortalGuide = {
@@ -194,6 +241,9 @@ export function resolveGovPortalGuide(job: JobRecord): GovPortalGuide {
   else if (hay.includes('ssc') || hay.includes('staff selection')) fallback = GUIDES.SSC;
   else if (hay.includes('rrb') || hay.includes('railway')) fallback = GUIDES.RRB;
   else if (hay.includes('upsc')) fallback = GUIDES.UPSC;
+  else if (hay.includes('c-dac') || hay.includes('cdac')) fallback = GUIDES.CDAC;
+  else if (hay.includes('psu') || hay.includes('ntpc') || hay.includes('iocl') || hay.includes('ongc') || hay.includes('bhel')) fallback = GUIDES.PSU;
+  else if (hay.includes('court') || hay.includes('hcraj')) fallback = GUIDES.COURT;
 
   return {
     portalName: job.govMeta?.portalName || fallback.portalName,

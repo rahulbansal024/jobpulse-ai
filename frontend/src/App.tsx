@@ -60,6 +60,8 @@ export function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [apiConnected, setApiConnected] = useState(false);
   const [copilotTrigger, setCopilotTrigger] = useState<{ job: JobRecord; ts: number } | null>(null);
+  const [prepTargetJobId, setPrepTargetJobId] = useState<string | null>(null);
+  const [prepInitialTab, setPrepInitialTab] = useState<'syllabus' | 'mock' | 'interview' | 'planner' | 'resources'>('syllabus');
 
   useEffect(() => {
     let active = true;
@@ -128,6 +130,16 @@ export function App() {
   const openJobDetail = (job: JobRecord) => {
     setSelectedJob(job);
     setActivePage('job-detail');
+  };
+
+  const openJobInPrep = (
+    job: JobRecord,
+    tab: 'syllabus' | 'mock' | 'interview' | 'planner' | 'resources' = 'syllabus'
+  ) => {
+    setSelectedJob(job);
+    setPrepTargetJobId(job.id);
+    setPrepInitialTab(tab);
+    setActivePage('prep');
   };
 
   const addJobToTracker = async (job: JobRecord) => {
@@ -232,6 +244,7 @@ export function App() {
                 onToggleSave={toggleSaveJob}
                 onSelectJob={setSelectedJob}
                 onOpenJobDetail={openJobDetail}
+                onPrepareForRole={(j) => openJobInPrep(j, 'syllabus')}
                 onAskCopilot={(j) => {
                   setSelectedJob(j);
                   setCopilotTrigger({ job: j, ts: Date.now() });
@@ -252,6 +265,7 @@ export function App() {
                 onToggleSave={toggleSaveJob}
                 onSelectJob={setSelectedJob}
                 onOpenJobDetail={openJobDetail}
+                onPrepareForRole={(j) => openJobInPrep(j, 'syllabus')}
                 onAskCopilot={(j) => {
                   setSelectedJob(j);
                   setCopilotTrigger({ job: j, ts: Date.now() });
@@ -270,6 +284,7 @@ export function App() {
                 onBack={() => setActivePage('jobs')}
                 onAddToTracker={addJobToTracker}
                 onSelectSimilar={(j) => setSelectedJob(j)}
+                onPrepareForJob={(j) => openJobInPrep(j, 'syllabus')}
                 onNavigate={setActivePage}
               />
             )}
@@ -279,6 +294,7 @@ export function App() {
                 jobs={jobs}
                 profile={profile}
                 onOpenJobDetail={openJobDetail}
+                onPrepareForExam={(j) => openJobInPrep(j, 'syllabus')}
               />
             )}
 
@@ -289,6 +305,8 @@ export function App() {
                 tasks={studyTasks}
                 questions={quizQuestions}
                 profile={profile}
+                initialTargetId={prepTargetJobId}
+                initialTab={prepInitialTab}
                 onToggleTask={async (id) => {
                   const target = studyTasks.find((t) => t.id === id);
                   const nextState = target ? !target.completed : true;

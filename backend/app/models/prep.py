@@ -112,3 +112,17 @@ class QuizAttemptRecord(Base):
     accuracy_pct: Mapped[float] = mapped_column(Float, default=0.0)
     weak_topics: Mapped[list] = mapped_column(JSON, default=list)
     completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class SyllabusProgressRecord(Base):
+    __tablename__ = "syllabus_progress"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    job_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    completed_items_json: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )

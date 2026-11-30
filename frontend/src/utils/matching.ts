@@ -5,6 +5,11 @@ import {
   MatchResult,
   UserProfile,
 } from '../types';
+import {
+  computeSkillRelevance,
+  EDUCATION_TIERS,
+  inferJobEducationTier,
+} from './jobFilters';
 
 function normalize(value: string): string {
   return value.trim().toLowerCase();
@@ -43,25 +48,36 @@ export function computeJobMatch(job: JobRecord, profile: UserProfile): MatchResu
     partialSkills.includes(s)
   ).length;
 
-  const skillsScore = Math.min(
+  const directSkillsScore = Math.min(
     100,
     Math.round(((reqMatched + reqPartial * 0.5) / totalRequired) * 100)
   );
+  const skillRel = computeSkillRelevance(job, profile);
+  const skillsScore = Math.max(
+    directSkillsScore,
+    Math.round(directSkillsScore * 0.65 + skillRel.score * 0.35)
+  );
 
-  // Education alignment
+  // Education alignment across 4 tiers (10th, 12th, Graduation, MCA / CS-IT)
+  const jobTier = inferJobEducationTier(job);
+  const enabledTiers = profile.educationTiers?.length
+    ? profile.educationTiers
+    : EDUCATION_TIERS;
   const userDegrees = profile.educations.map((e) =>
     `${e.degree} ${e.specialization}`.toLowerCase()
   );
-  const eduMatched = job.degreeRequirements.some((req) => {
-    const r = req.toLowerCase();
-    return userDegrees.some(
-      (ud) =>
-        ud.includes(r) ||
-        (r.includes('mca') && ud.includes('mca')) ||
-        (r.includes('computer') && (ud.includes('mca') || ud.includes('ai'))) ||
-        (r.includes('graduate') && ud.length > 0)
-    );
-  });
+  const eduMatched =
+    enabledTiers.includes(jobTier) ||
+    job.degreeRequirements.some((req) => {
+      const r = req.toLowerCase();
+      return userDegrees.some(
+        (ud) =>
+          ud.includes(r) ||
+          (r.includes('mca') && ud.includes('mca')) ||
+          (r.includes('computer') && (ud.includes('mca') || ud.includes('bca') || ud.includes('ai'))) ||
+          ((r.includes('graduate') || r.includes('10th') || r.includes('12th')) && ud.length > 0)
+      );
+    });
   const educationScore = eduMatched ? 100 : 55;
 
   // Experience & fresher suitability
@@ -137,6 +153,8 @@ export function computeJobMatch(job: JobRecord, profile: UserProfile): MatchResu
 
   return {
     overallScore,
+    skillRelevanceScore: skillRel.score,
+    educationTier: jobTier,
     skillsScore,
     educationScore,
     experienceScore,
@@ -172,26 +190,41 @@ export function evaluateEligibility(
   }
 
   const primaryEdu = profile.educations[0];
+  const completedEdus = profile.educations.filter((e) => !e.isPursuing);
+  const jobTier = inferJobEducationTier(job);
+  const isLowerTier = jobTier !== 'MCA / CS-IT';
   const degreeLabel = primaryEdu
     ? `${primaryEdu.degree} (${primaryEdu.specialization})${primaryEdu.isPursuing ? ' - Pursuing' : ''}`
     : 'Not specified';
 
-  const degreeMatches = job.degreeRequirements.some((req) => {
-    const r = req.toLowerCase();
-    return (
-      r.includes('mca') ||
-      r.includes('any graduate') ||
-      r.includes('computer') ||
-      (primaryEdu && primaryEdu.degree.toLowerCase().includes(r))
-    );
-  });
+  const degreeMatches =
+    (isLowerTier && (completedEdus.length > 0 || profile.educations.length > 0)) ||
+    job.degreeRequirements.some((req) => {
+      const r = req.toLowerCase();
+      return (
+        r.includes('mca') ||
+        r.includes('any graduate') ||
+        r.includes('graduation') ||
+        r.includes('10th') ||
+        r.includes('12th') ||
+        r.includes('computer') ||
+        (primaryEdu && primaryEdu.degree.toLowerCase().includes(r))
+      );
+    });
+
+  const requiresMca =
+    jobTier === 'MCA / CS-IT' ||
+    job.degreeRequirements.some((r) => r.toLowerCase().includes('mca'));
 
   const gates: EligibilityGate[] = [
     {
       criterion: 'Educational Qualification',
       required: job.degreeRequirements.join(' / '),
       userValue: degreeLabel,
-      passed: primaryEdu?.isPursuing && job.sector !== 'Private' ? 'unclear' : degreeMatches,
+      passed:
+        primaryEdu?.isPursuing && job.sector !== 'Private' && (requiresMca || completedEdus.length === 0)
+          ? 'unclear'
+          : degreeMatches,
     },
     {
       criterion: 'Experience Gate',

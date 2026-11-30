@@ -1,6 +1,10 @@
 from typing import Any, Dict, List
 
-from app.engines.normalizer import extract_skills_from_text
+from app.engines.normalizer import (
+    compute_skill_relevance,
+    extract_skills_from_text,
+    infer_education_tier,
+)
 from app.models.job import Job
 from app.models.user import Profile
 
@@ -45,19 +49,39 @@ def compute_backend_job_match(job: Job, profile: Profile) -> Dict[str, Any]:
     total_req = max(len(req_skills), 1)
     req_matched = sum(1 for s in req_skills if s in matched)
     req_partial = sum(1 for s in req_skills if s in partial)
-    skills_score = min(100, round(((req_matched + req_partial * 0.5) / total_req) * 100))
+    direct_skills_score = min(100, round(((req_matched + req_partial * 0.5) / total_req) * 100))
 
-    # Education alignment
+    skill_rel_score, _, is_skill_relevant = compute_skill_relevance(
+        job.title,
+        job.description,
+        job.category,
+        req_skills,
+        pref_skills,
+        user_skills,
+    )
+    skills_score = max(direct_skills_score, round(direct_skills_score * 0.65 + skill_rel_score * 0.35))
+
+    # Education alignment (supports multi-level 10th, 12th, Graduation, and MCA / CS-IT)
+    job_tier = getattr(job, "education_tier", None) or infer_education_tier(
+        job.title, job.degree_requirements, job.description, job.sector
+    )
     user_edu_strings = [
         f"{e.degree} {e.specialization}".lower() for e in profile.educations
     ]
+    prefs = profile.preferences
+    enabled_tiers = list((prefs.education_tiers if prefs else []) or [
+        "10th Pass", "12th Pass", "Graduation (Any Degree)", "MCA / CS-IT"
+    ])
     degree_reqs = list(job.degree_requirements or [])
-    edu_match = any(
+    tier_match = job_tier in enabled_tiers
+    edu_match = tier_match or any(
         any(
             req.lower() in ud
             or ("mca" in req.lower() and "mca" in ud)
-            or ("computer" in req.lower() and ("mca" in ud or "ai" in ud or "cs" in ud))
+            or ("computer" in req.lower() and ("mca" in ud or "bca" in ud or "ai" in ud or "cs" in ud))
             or ("graduate" in req.lower() and len(ud) > 0)
+            or ("10th" in req.lower() and len(ud) > 0)
+            or ("12th" in req.lower() and len(ud) > 0)
             for ud in user_edu_strings
         )
         for req in degree_reqs
@@ -68,7 +92,6 @@ def compute_backend_job_match(job: Job, profile: Profile) -> Dict[str, Any]:
     experience_score = 100 if (job.fresher_eligible or job.exp_min_years <= 0) else 45
 
     # Career relevance
-    prefs = profile.preferences
     preferred_roles = (prefs.preferred_roles if prefs else []) or []
     gov_interests = (prefs.gov_interests if prefs else []) or []
     title_l = job.title.lower()
@@ -133,6 +156,9 @@ def compute_backend_job_match(job: Job, profile: Profile) -> Dict[str, Any]:
 
     return {
         "overallScore": overall_score,
+        "skillRelevanceScore": skill_rel_score,
+        "isSkillRelevant": is_skill_relevant,
+        "educationTier": job_tier,
         "breakdown": {
             "skillsScore": skills_score,
             "educationScore": education_score,

@@ -8,8 +8,11 @@ from app.db.seed import create_default_profile_for_user
 from app.db.session import get_db
 from app.engines.prep import (
     build_job_syllabus_and_resources,
+    generate_exam_mcqs_for_job,
     generate_study_plan_for_job,
+    get_syllabus_checklist_progress,
     grade_quiz_submission,
+    save_syllabus_checklist_progress,
 )
 from app.models.job import Job
 from app.models.prep import QuizQuestionRecord, Resource, StudyTask, TopicMasteryRecord
@@ -42,6 +45,16 @@ class QuizSubmitRequest(BaseModel):
     title: str = "Practice Set"
     answers: Dict[str, int]
     responseTimes: Optional[Dict[str, int]] = None
+
+
+class GenerateMcqRequest(BaseModel):
+    jobId: str
+    count: int = Field(default=5, ge=1, le=15)
+    topicFocus: Optional[str] = None
+
+
+class SyllabusChecklistPatch(BaseModel):
+    completedItems: List[str] = Field(default_factory=list)
 
 
 def _serialize_task(t: StudyTask) -> Dict[str, Any]:
@@ -95,6 +108,41 @@ def get_job_preparation(job_id: str, db: Session = Depends(get_db)) -> Dict[str,
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
     return build_job_syllabus_and_resources(db, job)
+
+
+@router.get("/prep/{job_id}/checklist")
+def get_job_checklist(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return {
+        "jobId": job_id,
+        "completedItems": get_syllabus_checklist_progress(db, current_user.id, job_id),
+    }
+
+
+@router.put("/prep/{job_id}/checklist")
+def update_job_checklist(
+    job_id: str,
+    payload: SyllabusChecklistPatch,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    saved = save_syllabus_checklist_progress(db, current_user.id, job_id, payload.completedItems)
+    return {"jobId": job_id, "completedItems": saved}
+
+
+@router.post("/prep/generate-mcqs")
+def generate_prep_mcqs(
+    payload: GenerateMcqRequest,
+    _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    job = db.get(Job, payload.jobId)
+    if not job:
+        raise HTTPException(status_code=404, detail="Target job not found.")
+    return generate_exam_mcqs_for_job(db, job, count=payload.count, topic_focus=payload.topicFocus)
 
 
 @router.get("/study-tasks")

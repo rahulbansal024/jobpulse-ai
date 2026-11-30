@@ -299,12 +299,72 @@ class ApiClient {
   async fetchJobPrep(jobId: string): Promise<{
     jobId: string;
     title: string;
+    educationTier?: string;
     prepType: string;
-    syllabusSections: Array<{ subject: string; topics: string[]; provenance: string }>;
+    syllabusSections: Array<{
+      moduleId?: string;
+      subject: string;
+      weightage?: string;
+      topics: string[];
+      provenance: string;
+      resourceLinks?: Array<{ title: string; provider: string; type: string; url: string }>;
+    }>;
     recommendedResources: ResourceItem[];
   } | null> {
     try {
       const res = await fetch(`${API_BASE}/prep/${jobId}`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchPrepChecklist(jobId: string): Promise<string[] | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/prep/${jobId}/checklist`, { headers: this.headers() });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data.completedItems ?? [];
+    } catch {
+      return null;
+    }
+  }
+
+  async savePrepChecklist(jobId: string, completedItems: string[]): Promise<boolean> {
+    if (!(await this.ensureDemoAuth())) return false;
+    try {
+      const res = await fetch(`${API_BASE}/prep/${jobId}/checklist`, {
+        method: 'PUT',
+        headers: this.headers(),
+        body: JSON.stringify({ completedItems }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async generatePrepMcqs(
+    jobId: string,
+    count = 5,
+    topicFocus?: string
+  ): Promise<{
+    jobId: string;
+    title: string;
+    educationTier: string;
+    provider: string;
+    provenance: string;
+    questions: QuizQuestion[];
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/prep/generate-mcqs`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ jobId, count, topicFocus }),
+      });
       if (!res.ok) return null;
       return res.json();
     } catch {

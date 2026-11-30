@@ -170,6 +170,59 @@ _PORTAL_GUIDES: Dict[str, Dict[str, Any]] = {
         ],
         "documentsChecklist": _COMMON_DOCS,
     },
+    "CDAC": {
+        "portalName": "C-DAC Careers Portal (cdac.in/careers)",
+        "defaultFee": "₹0 – ₹500 (post-dependent; many Project Engineer roles have zero fee)",
+        "defaultAge": "Up to 35 / 37 years (post-dependent; verify official C-DAC advt)",
+        "defaultSelection": ["Shortlisting / Written Test", "Technical Interview"],
+        "defaultStages": ["Technical Screening", "Technical & HR Interview"],
+        "howToApplySteps": [
+            "Open https://www.cdac.in/index.aspx?id=current_jobs and filter by centre (Pune, Bengaluru, Delhi, Jaipur, Noida).",
+            "Select the active Project Engineer / Technical Officer post matching MCA / B.Tech (CS/IT).",
+            "Register via email OTP, enter semester marks, upload resume PDF, photo & signature, and submit before deadline.",
+            "Save the C-DAC Application Reference Number for interview shortlisting updates.",
+        ],
+        "documentsChecklist": [
+            *_COMMON_DOCS,
+            "Updated Technical Resume (PDF) & Experience/Internship Letters (if any)",
+        ],
+    },
+    "PSU": {
+        "portalName": "Official PSU Recruitment Portal (NTPC / IOCL / ONGC / BHEL Careers)",
+        "defaultFee": "₹300 – ₹500 (Gen/OBC/EWS) · Exempt for SC/ST/PwBD/Ex-SM",
+        "defaultAge": "Up to 27 – 30 years (Executive Trainee / Officer; check PSU PDF)",
+        "defaultSelection": ["GATE CS / CBT Technical Exam", "Group Discussion & Personal Interview"],
+        "defaultStages": ["CBT / GATE Shortlisting", "GD & Technical Interview", "Medical & DV"],
+        "howToApplySteps": [
+            "Open the official PSU career portal (e.g., careers.ntpc.co.in, iocl.com, ongcindia.com) and verify active Executive Trainee / IT Officer advertisement.",
+            "Check whether the cycle uses GATE CS score or an independent CBT Computer Science test.",
+            "Register with email/mobile, fill 10th/12th/Graduation/MCA marks, upload photo, signature & category certificate.",
+            "Pay application fee online (if applicable) and save the locked PSU Application Slip.",
+        ],
+        "documentsChecklist": [
+            *_COMMON_DOCS,
+            "GATE CS Scorecard (when GATE-based shortlisting applies)",
+        ],
+    },
+    "COURT": {
+        "portalName": "High Court / District Court Recruitment Portal (hcraj.nic.in / ecourts.gov.in)",
+        "defaultFee": "₹500 – ₹750 (Gen) · ₹400 – ₹500 (OBC/EWS/SC/ST)",
+        "defaultAge": "18 – 40 years (check official High Court notification)",
+        "defaultSelection": ["Written Screening Test", "Computer Efficiency & Speed Test / Interview", "Document Verification"],
+        "defaultStages": ["Written Exam", "Computer / Skill Test", "DV"],
+        "howToApplySteps": [
+            "Open the official High Court recruitment portal (e.g., https://hcraj.nic.in/hcraj/recruitment.php) and read the post notification.",
+            "Complete candidate registration using SSO/portal login, Aadhaar/Photo ID, and active mobile number.",
+            "Enter 10th/12th/Computer certificate (RSCIT/COPA) details carefully, upload photo & signature, and pay fee.",
+            "Download the submitted application receipt and keep originals ready for skill/DV rounds.",
+        ],
+        "documentsChecklist": [
+            "10th & 12th Mark Sheets / Certificates (DOB verification)",
+            "RSCIT / CCC / COPA / Computer Operations Certificate (if notified)",
+            "Recent Passport-Size Photograph & Scanned Signature",
+            "Valid Government Photo ID & Rajasthan/State Domicile Certificate",
+        ],
+    },
 }
 
 _DEFAULT_GOV_GUIDE: Dict[str, Any] = {
@@ -216,4 +269,10 @@ def resolve_gov_portal_guide(
         return _PORTAL_GUIDES["RRB"]
     if "upsc" in hay:
         return _PORTAL_GUIDES["UPSC"]
+    if "c-dac" in hay or "cdac" in hay:
+        return _PORTAL_GUIDES["CDAC"]
+    if "psu" in hay or "ntpc" in hay or "iocl" in hay or "ongc" in hay or "bhel" in hay:
+        return _PORTAL_GUIDES["PSU"]
+    if "court" in hay or "hcraj" in hay:
+        return _PORTAL_GUIDES["COURT"]
     return _DEFAULT_GOV_GUIDE

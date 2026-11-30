@@ -35,6 +35,14 @@ class GitHubUrlPatch(BaseModel):
     githubUrl: str = ""
 
 
+DEFAULT_EDUCATION_TIERS = [
+    "10th Pass",
+    "12th Pass",
+    "Graduation (Any Degree)",
+    "MCA / CS-IT",
+]
+
+
 class ProfilePayload(BaseModel):
     fullName: str
     email: str
@@ -60,4 +68,5 @@ class ProfilePayload(BaseModel):
     workModes: List[str] = Field(default_factory=list)
     sectorPreference: str = "Both"
     minSalaryLpa: float = 4.5
+    educationTiers: List[str] = Field(default_factory=lambda: list(DEFAULT_EDUCATION_TIERS))
     weights: MatchWeightsSchema = Field(default_factory=MatchWeightsSchema)

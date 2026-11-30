@@ -16,14 +16,22 @@ import app.models  # noqa: F401
 
 
 def _ensure_additive_columns() -> None:
-    """Safely add additive columns (e.g., profiles.github_url) to pre-existing dev SQLite/Postgres DBs."""
-    try:
-        cols = {c["name"] for c in inspect(engine).get_columns("profiles")}
-        if "github_url" not in cols:
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE profiles ADD COLUMN github_url VARCHAR(255) DEFAULT ''"))
-    except Exception:
-        pass
+    """Safely add additive columns to pre-existing dev SQLite/Postgres DBs."""
+    insp = inspect(engine)
+    additive = [
+        ("profiles", "github_url", "VARCHAR(255) DEFAULT ''"),
+        ("career_preferences", "education_tiers", "JSON"),
+        ("jobs", "education_tier", "VARCHAR(60) DEFAULT 'Graduation (Any Degree)'"),
+        ("jobs", "region", "VARCHAR(60) DEFAULT 'All India'"),
+    ]
+    for table, col, ddl in additive:
+        try:
+            cols = {c["name"] for c in insp.get_columns(table)}
+            if col not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
+        except Exception:
+            pass
 
 
 @asynccontextmanager

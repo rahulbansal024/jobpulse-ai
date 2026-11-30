@@ -5,7 +5,14 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.engines.gov_guides import resolve_gov_portal_guide
-from app.engines.normalizer import clean_job_title, infer_gov_lifecycle_status, is_irrelevant_noise_job
+from app.engines.normalizer import (
+    clean_job_title,
+    compute_skill_relevance,
+    infer_education_tier,
+    infer_gov_lifecycle_status,
+    infer_gov_region,
+    is_irrelevant_noise_job,
+)
 from app.models.job import GovNotification, Job, JobSkill
 from app.models.user import User
 from app.schemas.job import GovMetaSchema, JobCreate, JobOut
@@ -68,6 +75,14 @@ def _serialize_job(job: Job) -> JobOut:
         expMaxYears=job.exp_max_years,
         fresherEligible=job.fresher_eligible,
         degreeRequirements=job.degree_requirements or [],
+        educationTier=(
+            getattr(job, "education_tier", None)
+            or infer_education_tier(cleaned_title, job.degree_requirements, job.description, job.sector)
+        ),
+        region=(
+            getattr(job, "region", None)
+            or infer_gov_region(cleaned_title, job.company, job.organization, job.state, job.sector)
+        ),
         minPercentageOrCgpa=job.min_percentage_or_cgpa,
         requiredSkills=job.required_skills or [],
         preferredSkills=job.preferred_skills or [],
@@ -94,8 +109,11 @@ def list_jobs(
     q: Optional[str] = Query(default=None),
     sector: Optional[str] = Query(default=None),
     work_mode: Optional[str] = Query(default=None),
+    education_tier: Optional[str] = Query(default=None),
+    region: Optional[str] = Query(default=None),
     fresher_only: bool = Query(default=False),
     fresher_relevant: bool = Query(default=False),
+    skill_relevant: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
     query = db.query(Job)
@@ -113,6 +131,38 @@ def list_jobs(
             for j in jobs
             if not is_irrelevant_noise_job(j.title, j.description, j.exp_min_years, j.sector)
         ]
+    if education_tier and education_tier != "All":
+        allowed_tiers = {t.strip().lower() for t in education_tier.split(",") if t.strip()}
+        jobs = [
+            j
+            for j in jobs
+            if (
+                getattr(j, "education_tier", None)
+                or infer_education_tier(j.title, j.degree_requirements, j.description, j.sector)
+            ).lower()
+            in allowed_tiers
+        ]
+    if region and region != "All":
+        reg_low = region.strip().lower()
+        jobs = [
+            j
+            for j in jobs
+            if reg_low in (
+                getattr(j, "region", None)
+                or infer_gov_region(j.title, j.company, j.organization, j.state, j.sector)
+            ).lower()
+            or (reg_low == "all india")
+        ]
+    if skill_relevant:
+        scored_jobs = []
+        for j in jobs:
+            rel_score, _, is_rel = compute_skill_relevance(
+                j.title, j.description, j.category, j.required_skills, j.preferred_skills
+            )
+            if is_rel:
+                scored_jobs.append((rel_score, j))
+        scored_jobs.sort(key=lambda pair: pair[0], reverse=True)
+        jobs = [pair[1] for pair in scored_jobs]
     if q:
         needle = q.strip().lower()
         jobs = [
@@ -159,6 +209,14 @@ def create_job(
         exp_max_years=payload.expMaxYears,
         fresher_eligible=payload.fresherEligible,
         degree_requirements=payload.degreeRequirements,
+        education_tier=(
+            payload.educationTier
+            or infer_education_tier(payload.title, payload.degreeRequirements, payload.description, payload.sector)
+        ),
+        region=(
+            payload.region
+            or infer_gov_region(payload.title, payload.company, payload.organization or payload.company, payload.state, payload.sector)
+        ),
         min_percentage_or_cgpa=payload.minPercentageOrCgpa,
         required_skills=payload.requiredSkills,
         preferred_skills=payload.preferredSkills,

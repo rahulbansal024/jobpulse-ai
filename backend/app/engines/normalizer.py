@@ -11,8 +11,12 @@ ROLE_EXPANSION_MAP: Dict[str, List[str]] = {
         "reporting analyst",
         "business intelligence analyst",
         "bi analyst",
+        "power bi analyst",
+        "sql analyst",
         "mis analyst",
         "mis executive",
+        "data operations",
+        "product analyst",
         "operations analyst",
         "analytics associate",
     ],
@@ -48,19 +52,86 @@ ROLE_EXPANSION_MAP: Dict[str, List[str]] = {
         "programmer",
         "scientific assistant",
         "computer operator",
+        "data entry operator",
+        "informatics assistant",
+        "computer instructor",
         "system administrator",
         "assistant programmer",
         "scientist-b",
     ],
 }
 
+EDUCATION_TIERS = (
+    "10th Pass",
+    "12th Pass",
+    "Graduation (Any Degree)",
+    "MCA / CS-IT",
+)
+
+CORE_COMPUTER_SKILL_TERMS = (
+    "sql",
+    "python",
+    "power bi",
+    "excel",
+    "ms excel",
+    "data analysis",
+    "data analytics",
+    "data operations",
+    "computer operations",
+    "computer knowledge",
+    "computer fundamentals",
+    "office automation",
+    "ms office",
+    "dbms",
+    "database",
+    "computer networks",
+    "networking",
+    "operating systems",
+    "linux",
+    "pandas",
+    "numpy",
+    "tableau",
+    "mis",
+    "deo",
+    "data entry operator",
+    "typing",
+    "informatics",
+    "programmer",
+    "it officer",
+    "software",
+    "data structures",
+    "algorithms",
+    "cyber security",
+    "cloud",
+    "fastapi",
+    "react",
+    "typescript",
+    "java",
+    "c++",
+    "machine learning",
+    "statistics",
+    "reporting",
+    "analytics",
+    "rscit",
+    "copa",
+)
+
+NON_COMPUTER_UNRELATED_RE = re.compile(
+    r"\b(driver|peon|housekeeping|sweeper|cook|gardener|mali|constable\s+gd|"
+    r"security\s+guard|chowkidar|delivery\s+partner|field\s+sales|telecaller|"
+    r"wireman|plumber|carpenter|mason)\b",
+    re.IGNORECASE,
+)
+
 KNOWN_SKILLS = [
     "Python", "SQL", "Pandas", "NumPy", "Power BI", "Tableau", "Excel",
+    "Data Analysis", "Computer Operations", "MS Office", "Office Automation",
     "Machine Learning", "Scikit-learn", "PyTorch", "TensorFlow", "FastAPI",
     "Django", "Flask", "React", "TypeScript", "JavaScript", "Java", "C++",
     "PostgreSQL", "MySQL", "MongoDB", "Docker", "Kubernetes", "AWS", "Azure",
     "Linux", "Git", "DBMS", "Computer Networks", "Operating Systems",
     "Data Structures", "Algorithms", "Cyber Security", "Ansible", "OpenShift",
+    "Statistics", "Computer Knowledge", "Typing & DEO",
 ]
 
 
@@ -236,6 +307,93 @@ def expand_search_keywords(query: str) -> List[str]:
     return list(dict.fromkeys(terms))
 
 
+def infer_education_tier(
+    title: str,
+    degree_requirements: Optional[List[str]] = None,
+    description: str = "",
+    sector: str = "Private",
+) -> str:
+    """Classify a job/exam into one of the 4 supported education tiers."""
+    deg_text = " ".join(degree_requirements or [])
+    hay = f"{title or ''} {deg_text} {description or ''}".lower()
+
+    if any(k in hay for k in ("10th pass", "10th /", "matriculation", "ssc mts", "court attendant", "computer apprentice", "iti / 10th", "copa")):
+        return "10th Pass"
+    if any(k in hay for k in ("12th pass", "12th /", "10+2", "higher secondary", "chsl", "ldc", "ntpc 12th", "cet (12th", "12th level")):
+        return "12th Pass"
+    if any(k in hay for k in ("ssc cgl", "cgl", "ibps po", "ibps clerk", "ntpc graduate", "cet (grad", "graduate level", "informatics assistant", "suchna sahayak", "mis executive")):
+        return "Graduation (Any Degree)"
+    if any(k in hay for k in ("mca", "b.tech", "b.e.", "m.sc (cs", "m.sc (it", "scientist-b", "scientist 'b'", "scientist / engineer", "programmer", "it officer", "computer instructor", "c-dac", "cdac", "psu it", "full stack", "machine learning", "ai /")):
+        return "MCA / CS-IT"
+    if any(k in hay for k in ("graduation", "any degree", "any graduate", "bachelor", "bca", "b.sc")):
+        return "Graduation (Any Degree)"
+    if sector == "Private":
+        return "Graduation (Any Degree)"
+    return "Graduation (Any Degree)"
+
+
+def infer_gov_region(
+    title: str,
+    company: str = "",
+    organization: str = "",
+    state: str = "",
+    sector: str = "Private",
+) -> str:
+    """Classify government/PSU/banking jobs into All India, Rajasthan RPSC & RSSB, or Central & Banking."""
+    hay = f"{title or ''} {company or ''} {organization or ''} {state or ''}".lower()
+    if any(k in hay for k in ("rajasthan", "rpsc", "rssb", "rsmssb", "jaipur", "ajmer")):
+        return "Rajasthan RPSC & RSSB"
+    if sector in ("Banking", "PSU") or any(
+        k in hay for k in ("ibps", "sbi", "rbi", "ssc", "rrb", "upsc", "nic", "nielit", "isro", "drdo", "c-dac", "cdac", "central")
+    ):
+        return "Central & Banking"
+    return "All India"
+
+
+def compute_skill_relevance(
+    title: str,
+    description: str = "",
+    category: str = "",
+    required_skills: Optional[List[str]] = None,
+    preferred_skills: Optional[List[str]] = None,
+    user_skills: Optional[List[str]] = None,
+) -> Tuple[int, List[str], bool]:
+    """
+    Score how strongly a job aligns with computer/data/IT/MIS/DEO skills
+    so 10th/12th/Graduate/MCA listings prioritize relevant tech/data/office-IT roles.
+    """
+    req = list(required_skills or [])
+    pref = list(preferred_skills or [])
+    hay = f"{title or ''} {category or ''} {description or ''} {' '.join(req + pref)}".lower()
+
+    if NON_COMPUTER_UNRELATED_RE.search(title or "") and not any(
+        t in hay for t in ("computer", "sql", "python", "excel", "data", "it ", "mis", "deo")
+    ):
+        return (15, [], False)
+
+    user_norm = [u.strip().lower() for u in (user_skills or []) if u.strip()]
+    matched_terms: List[str] = []
+    for term in CORE_COMPUTER_SKILL_TERMS:
+        if term in hay and term not in matched_terms:
+            matched_terms.append(term)
+
+    user_hits = 0
+    for u in user_norm:
+        if u in hay:
+            user_hits += 1
+
+    # Direct skill overlap + core computer/data/IT signal
+    base = 25
+    if matched_terms:
+        base += min(45, len(matched_terms) * 11)
+    if user_hits:
+        base += min(30, user_hits * 8)
+
+    score = min(100, base)
+    is_relevant = bool(matched_terms or user_hits >= 1)
+    return (score, matched_terms[:8], is_relevant)
+
+
 def normalize_raw_job(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize heterogeneous source payloads into a standardized Job record dict."""
     title = clean_job_title(raw.get("title") or "Untitled Role")
@@ -263,6 +421,13 @@ def normalize_raw_job(raw: Dict[str, Any]) -> Dict[str, Any]:
     salary_label = normalize_whitespace(raw.get("salary_label") or "") or "Not Disclosed"
     posted_date = parse_iso_date(raw.get("posted_date")) or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     deadline_date = parse_iso_date(raw.get("deadline_date")) or None
+    deg_reqs = raw.get("degree_requirements") or ["Graduate / Relevant Degree"]
+    edu_tier = raw.get("education_tier") or infer_education_tier(
+        title, deg_reqs, description, raw.get("sector") or "Private"
+    )
+    region = raw.get("region") or infer_gov_region(
+        title, company, organization, state, raw.get("sector") or "Private"
+    )
 
     return {
         "external_id": str(raw.get("external_id") or "")[:150] or None,
@@ -286,7 +451,9 @@ def normalize_raw_job(raw: Dict[str, Any]) -> Dict[str, Any]:
         "exp_min_years": exp_min,
         "exp_max_years": exp_max,
         "fresher_eligible": fresher_ok,
-        "degree_requirements": raw.get("degree_requirements") or ["Graduate / Relevant Degree"],
+        "degree_requirements": deg_reqs,
+        "education_tier": edu_tier,
+        "region": region,
         "required_skills": skills,
         "preferred_skills": raw.get("preferred_skills") or [],
         "description": description[:4000],

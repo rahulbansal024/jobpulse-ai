@@ -62,6 +62,8 @@ class Job(Base):
     fresher_eligible: Mapped[bool] = mapped_column(Boolean, default=True)
 
     degree_requirements: Mapped[list] = mapped_column(JSON, default=list)
+    education_tier: Mapped[str] = mapped_column(String(60), index=True, default="Graduation (Any Degree)")
+    region: Mapped[str] = mapped_column(String(60), index=True, default="All India")
     min_percentage_or_cgpa: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
     required_skills: Mapped[list] = mapped_column(JSON, default=list)
     preferred_skills: Mapped[list] = mapped_column(JSON, default=list)

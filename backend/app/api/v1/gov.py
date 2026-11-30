@@ -1,12 +1,13 @@
 from typing import Any, Dict, List, Optional
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.v1.jobs import _serialize_job
 from app.core.security import get_current_user
 from app.db.session import get_db
+from app.engines.normalizer import compute_skill_relevance, infer_education_tier, infer_gov_region
 from app.engines.pdf_ocr import (
     MAX_PDF_BYTES,
     answer_notification_question,
@@ -44,14 +45,65 @@ def _serialize_doc(doc: NotificationDocument) -> Dict[str, Any]:
 
 
 @router.get("")
-def list_gov_notifications(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    """List government, banking, and PSU opportunities."""
+def list_gov_notifications(
+    education_tier: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    region: Optional[str] = Query(default=None),
+    skill_relevant: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
+    """List government, banking, and PSU opportunities with tier, status, region & skill filters."""
     jobs = (
         db.query(Job)
         .filter(Job.sector.in_(["Government", "Banking", "PSU"]))
         .order_by(Job.created_at.desc())
         .all()
     )
+    if education_tier and education_tier != "All":
+        allowed = {t.strip().lower() for t in education_tier.split(",") if t.strip()}
+        jobs = [
+            j
+            for j in jobs
+            if (
+                getattr(j, "education_tier", None)
+                or infer_education_tier(j.title, j.degree_requirements, j.description, j.sector)
+            ).lower()
+            in allowed
+        ]
+    if region and region != "All":
+        r_low = region.strip().lower()
+        if r_low != "all india":
+            jobs = [
+                j
+                for j in jobs
+                if r_low in (
+                    getattr(j, "region", None)
+                    or infer_gov_region(j.title, j.company, j.organization, j.state, j.sector)
+                ).lower()
+            ]
+    if status and status != "All":
+        st_low = status.strip().lower()
+        jobs = [
+            j
+            for j in jobs
+            if st_low == (j.gov_notification.lifecycle_status.lower() if j.gov_notification else "active")
+            or (
+                st_low == "active"
+                and (j.gov_notification.lifecycle_status.lower() if j.gov_notification else "active")
+                in ("active", "deadline approaching")
+            )
+        ]
+    if skill_relevant:
+        scored = []
+        for j in jobs:
+            s_score, _, is_rel = compute_skill_relevance(
+                j.title, j.description, j.category, j.required_skills, j.preferred_skills
+            )
+            if is_rel:
+                scored.append((s_score, j))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        jobs = [pair[1] for pair in scored]
+
     return [_serialize_job(j).model_dump() for j in jobs]
 
 

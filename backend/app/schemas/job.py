@@ -35,6 +35,8 @@ class JobCreate(BaseModel):
     expMaxYears: float = 1
     fresherEligible: bool = True
     degreeRequirements: List[str] = Field(default_factory=list)
+    educationTier: Optional[str] = None
+    region: Optional[str] = None
     minPercentageOrCgpa: Optional[str] = None
     requiredSkills: List[str] = Field(default_factory=list)
     preferredSkills: List[str] = Field(default_factory=list)

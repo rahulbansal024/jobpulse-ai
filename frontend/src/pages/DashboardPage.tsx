@@ -34,6 +34,7 @@ interface DashboardPageProps {
   onToggleSave: (jobId: string) => void;
   onSelectJob: (job: JobRecord) => void;
   onOpenJobDetail: (job: JobRecord) => void;
+  onPrepareForRole?: (job: JobRecord) => void;
   onAskCopilot: (job: JobRecord) => void;
   onNavigate: (page: NavPage) => void;
 }
@@ -50,6 +51,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onToggleSave,
   onSelectJob,
   onOpenJobDetail,
+  onPrepareForRole,
   onAskCopilot,
   onNavigate,
 }) => {
@@ -270,6 +272,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 isSelected={selectedJob?.id === job.id}
                 onToggleSave={onToggleSave}
                 onSelect={(j) => onOpenJobDetail(j)}
+                onPrepareForRole={onPrepareForRole}
                 onAskCopilot={(j) => {
                   onSelectJob(j);
                   onAskCopilot(j);

@@ -26,6 +26,7 @@ interface JobDetailPageProps {
   onBack: () => void;
   onAddToTracker: (job: JobRecord) => void;
   onSelectSimilar: (job: JobRecord) => void;
+  onPrepareForJob?: (job: JobRecord) => void;
   onNavigate: (page: NavPage) => void;
 }
 
@@ -38,6 +39,7 @@ export const JobDetailPage: React.FC<JobDetailPageProps> = ({
   onBack,
   onAddToTracker,
   onSelectSimilar,
+  onPrepareForJob,
   onNavigate,
 }) => {
   const [tab, setTab] = useState<'overview' | 'eligibility' | 'prep' | 'trust'>('overview');
@@ -304,11 +306,11 @@ export const JobDetailPage: React.FC<JobDetailPageProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => onNavigate('prep')}
+                onClick={() => (onPrepareForJob ? onPrepareForJob(job) : onNavigate('prep'))}
                 className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Sparkles className="h-3.5 w-3.5 text-brand-600" />
-                Open Preparation Plan for This Role
+                {job.sector === 'Private' ? 'Prepare for This Role' : 'Prepare for This Exam'}
               </button>
             </div>
           </div>
@@ -402,10 +404,10 @@ export const JobDetailPage: React.FC<JobDetailPageProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('prep')}
+              onClick={() => (onPrepareForJob ? onPrepareForJob(job) : onNavigate('prep'))}
               className="mt-3 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
             >
-              Open Full Study Planner
+              {job.sector === 'Private' ? 'Prepare for This Role' : 'Prepare for This Exam'}
             </button>
           </div>
 

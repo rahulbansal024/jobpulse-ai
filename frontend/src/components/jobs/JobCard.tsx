@@ -14,7 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { EligibilityStatus, JobRecord, MatchResult } from '../../types';
-import { formatExperienceLabel } from '../../utils/jobFilters';
+import { formatExperienceLabel, inferJobEducationTier } from '../../utils/jobFilters';
 import { MatchRing } from '../common/MatchRing';
 import { ProvenanceBadge } from '../common/ProvenanceBadge';
 
@@ -27,6 +27,7 @@ interface JobCardProps {
   onToggleSave: (jobId: string) => void;
   onSelect: (job: JobRecord) => void;
   onOpenFullPage?: (job: JobRecord) => void;
+  onPrepareForRole?: (job: JobRecord) => void;
   onAskCopilot: (job: JobRecord) => void;
 }
 
@@ -46,10 +47,12 @@ export const JobCard: React.FC<JobCardProps> = ({
   onToggleSave,
   onSelect,
   onOpenFullPage,
+  onPrepareForRole,
   onAskCopilot,
 }) => {
   const educationLabel =
     job.degreeRequirements.length > 0 ? job.degreeRequirements.slice(0, 3).join(', ') : 'Graduate / Relevant';
+  const tierLabel = match.educationTier ?? inferJobEducationTier(job);
   const visibleSkills = job.requiredSkills.slice(0, 5);
   const extraSkillCount = Math.max(0, job.requiredSkills.length - visibleSkills.length);
 
@@ -76,6 +79,14 @@ export const JobCard: React.FC<JobCardProps> = ({
                 {job.title}
               </h3>
               <ProvenanceBadge tag={job.provenance} />
+              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300">
+                {tierLabel}
+              </span>
+              {typeof match.skillRelevanceScore === 'number' && (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                  Skill Match {match.skillRelevanceScore}%
+                </span>
+              )}
               {job.trustRiskLevel === 'High Risk' && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                   <ShieldAlert className="h-3 w-3" />
@@ -135,7 +146,16 @@ export const JobCard: React.FC<JobCardProps> = ({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-brand-600 hover:text-brand-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <Eye className="h-3.5 w-3.5" />
-              Prep & Fit
+              Details
+            </button>
+          )}
+          {onPrepareForRole && (
+            <button
+              type="button"
+              onClick={() => onPrepareForRole(job)}
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-brand-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300"
+            >
+              Prepare for This Role
             </button>
           )}
           <a

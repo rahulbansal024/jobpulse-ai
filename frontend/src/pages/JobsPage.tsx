@@ -15,10 +15,13 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { JobRecord, SectorType, UserProfile, WorkMode } from '../types';
+import { EducationTier, JobRecord, SectorType, UserProfile, WorkMode } from '../types';
 import { computeJobMatch, evaluateEligibility } from '../utils/matching';
 import {
+  computeSkillRelevance,
+  EDUCATION_TIERS,
   formatExperienceLabel,
+  inferJobEducationTier,
   isIrrelevantPrivateNoise,
   matchesMcaAnalystTarget,
 } from '../utils/jobFilters';
@@ -31,8 +34,19 @@ const TARGET_ROLE_PILLS = [
   'Data Analyst',
   'Business Analyst',
   'Product Analyst',
-  'SQL / BI Analyst',
+  'Power BI / SQL Analyst',
+  'MIS Executive',
+  'Data Operations',
 ] as const;
+
+function slugifyPortalQuery(q: string): string {
+  return (
+    q
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'data-analyst'
+  );
+}
 
 interface JobsPageProps {
   jobs: JobRecord[];
@@ -44,6 +58,7 @@ interface JobsPageProps {
   onToggleSave: (jobId: string) => void;
   onSelectJob: (job: JobRecord) => void;
   onOpenJobDetail: (job: JobRecord) => void;
+  onPrepareForRole: (job: JobRecord) => void;
   onAskCopilot: (job: JobRecord) => void;
 }
 
@@ -57,12 +72,14 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   onToggleSave,
   onSelectJob,
   onOpenJobDetail,
+  onPrepareForRole,
   onAskCopilot,
 }) => {
   const [search, setSearch] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
   const [sectorFilter, setSectorFilter] = useState<'All' | SectorType>('Private');
   const [workModeFilter, setWorkModeFilter] = useState<'All' | WorkMode>('All');
+  const [tierChip, setTierChip] = useState<'All Eligible' | EducationTier>('All Eligible');
   const [fresherOnly, setFresherOnly] = useState(true);
   const [educationRoleOnly, setEducationRoleOnly] = useState(true);
   const [rolePreset, setRolePreset] = useState<(typeof TARGET_ROLE_PILLS)[number]>('All Target Roles');
@@ -79,6 +96,45 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   const [importUrl, setImportUrl] = useState('');
   const [discoveryReport, setDiscoveryReport] = useState<string | null>(null);
 
+  const profileTiers =
+    profile.educationTiers && profile.educationTiers.length > 0
+      ? profile.educationTiers
+      : EDUCATION_TIERS;
+
+  const portalQuery =
+    search.trim() ||
+    (rolePreset !== 'All Target Roles'
+      ? rolePreset
+      : 'Data Analyst SQL Python Power BI');
+  const portalLocation = locationFilter.trim() || 'India';
+  const portalSlug = slugifyPortalQuery(portalQuery);
+  const portalLinks = [
+    {
+      name: 'LinkedIn Jobs (24h · Entry)',
+      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(portalQuery)}&location=${encodeURIComponent(portalLocation)}&f_TPR=r86400&f_E=2`,
+      badge: 'Past 24h',
+      cls: 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300',
+    },
+    {
+      name: 'Naukri (0–2 yrs)',
+      url: `https://www.naukri.com/${portalSlug}-jobs?experience=0&k=${encodeURIComponent(portalQuery)}&l=${encodeURIComponent(portalLocation)}`,
+      badge: '0–2 yrs',
+      cls: 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300',
+    },
+    {
+      name: 'Internshala (Fresher)',
+      url: `https://internshala.com/jobs/keywords-${encodeURIComponent(portalQuery)}/`,
+      badge: 'Fresher / Intern',
+      cls: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
+    },
+    {
+      name: 'Indeed India (Entry Level)',
+      url: `https://in.indeed.com/jobs?q=${encodeURIComponent(portalQuery)}&l=${encodeURIComponent(portalLocation)}&fromage=3`,
+      badge: 'Live Feed',
+      cls: 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-300',
+    },
+  ];
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const loc = locationFilter.trim().toLowerCase();
@@ -86,10 +142,12 @@ export const JobsPage: React.FC<JobsPageProps> = ({
     return jobs
       .map((job) => ({
         job,
+        tier: inferJobEducationTier(job),
+        skillRel: computeSkillRelevance(job, profile),
         match: computeJobMatch(job, profile),
         eligibility: evaluateEligibility(job, profile),
       }))
-      .filter(({ job, match }) => {
+      .filter(({ job, tier, skillRel, match }) => {
         if (
           hideSampleData &&
           (job.provenance === 'Sample Data' ||
@@ -101,15 +159,20 @@ export const JobsPage: React.FC<JobsPageProps> = ({
         if (hideRiskAlerts && job.trustRiskLevel === 'High Risk') return false;
         if (sectorFilter !== 'All' && job.sector !== sectorFilter) return false;
         if (workModeFilter !== 'All' && job.workMode !== workModeFilter) return false;
+        if (tierChip === 'All Eligible') {
+          if (!profileTiers.includes(tier)) return false;
+        } else if (tier !== tierChip) {
+          return false;
+        }
         if (fresherOnly && (!job.fresherEligible || job.expMinYears > 2)) return false;
         if (educationRoleOnly) {
-          if (isIrrelevantPrivateNoise(job) || !matchesMcaAnalystTarget(job)) {
+          if (isIrrelevantPrivateNoise(job) || (!matchesMcaAnalystTarget(job) && !skillRel.isRelevant)) {
             return false;
           }
         }
         if (rolePreset !== 'All Target Roles') {
           const hayRole = `${job.title} ${job.category} ${job.requiredSkills.join(' ')}`.toLowerCase();
-          if (rolePreset === 'SQL / BI Analyst') {
+          if (rolePreset === 'Power BI / SQL Analyst') {
             if (!/\b(sql|bi|power bi|business intelligence|tableau)\b/i.test(hayRole)) return false;
           } else if (!hayRole.includes(rolePreset.toLowerCase())) {
             return false;
@@ -140,10 +203,12 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   }, [
     jobs,
     profile,
+    profileTiers,
     search,
     locationFilter,
     sectorFilter,
     workModeFilter,
+    tierChip,
     fresherOnly,
     educationRoleOnly,
     rolePreset,
@@ -425,46 +490,97 @@ export const JobsPage: React.FC<JobsPageProps> = ({
       )}
 
       {/* Default Education & Role Preset Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {TARGET_ROLE_PILLS.map((pill) => (
+      <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-3 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {TARGET_ROLE_PILLS.map((pill) => (
+              <button
+                key={pill}
+                type="button"
+                onClick={() => setRolePreset(pill)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  rolePreset === pill
+                    ? 'bg-brand-600 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {pill}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
-              key={pill}
               type="button"
-              onClick={() => setRolePreset(pill)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                rolePreset === pill
-                  ? 'bg-brand-600 text-white'
-                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              onClick={() => setEducationRoleOnly((v) => !v)}
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                educationRoleOnly
+                  ? 'border-blue-300 bg-blue-50 text-brand-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                  : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
               }`}
             >
-              {pill}
+              {educationRoleOnly ? 'Skill & Noise Filter: On' : 'Noise Filter: Off'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSectorFilter((s) => (s === 'Private' ? 'All' : 'Private'))}
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                sectorFilter === 'Private'
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300'
+                  : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+              }`}
+            >
+              Sector: {sectorFilter}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+            <GraduationCap className="h-3.5 w-3.5 text-brand-600" />
+            Education Tier:
+          </span>
+          {(['All Eligible', ...EDUCATION_TIERS] as const).map((tierOption) => (
+            <button
+              key={tierOption}
+              type="button"
+              onClick={() => setTierChip(tierOption)}
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                tierChip === tierOption
+                  ? 'bg-indigo-600 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {tierOption}
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setEducationRoleOnly((v) => !v)}
-            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-              educationRoleOnly
-                ? 'border-blue-300 bg-blue-50 text-brand-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-                : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-            }`}
-          >
-            {educationRoleOnly ? 'MCA / Analyst Noise Filter: On' : 'Noise Filter: Off'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSectorFilter((s) => (s === 'Private' ? 'All' : 'Private'))}
-            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-              sectorFilter === 'Private'
-                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300'
-                : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-            }`}
-          >
-            Sector: {sectorFilter}
-          </button>
+      </div>
+
+      {/* 1-Click Live Portal Launcher Bar */}
+      <div className="rounded-xl border border-blue-200/80 bg-gradient-to-r from-blue-50/70 via-indigo-50/50 to-white p-3.5 shadow-card dark:border-blue-900/50 dark:from-blue-950/30 dark:via-indigo-950/20 dark:to-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-bold text-slate-900 dark:text-white">
+              Search Live Across Top Portals (1-Click)
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Pre-filtered live links for <strong>{portalQuery}</strong> ({portalLocation}) — opens in a new tab.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {portalLinks.map((portal) => (
+              <a
+                key={portal.name}
+                href={portal.url}
+                target="_blank"
+                rel="noreferrer"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${portal.cls}`}
+              >
+                <span>{portal.name}</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -532,6 +648,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                 setModalJob(j);
               }}
               onOpenFullPage={onOpenJobDetail}
+              onPrepareForRole={onPrepareForRole}
               onAskCopilot={(j) => {
                 onSelectJob(j);
                 onAskCopilot(j);
@@ -663,11 +780,22 @@ export const JobsPage: React.FC<JobsPageProps> = ({
                 onClick={() => {
                   const j = modalJob;
                   setModalJob(null);
+                  onPrepareForRole(j);
+                }}
+                className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                Prepare for This Role
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const j = modalJob;
+                  setModalJob(null);
                   onOpenJobDetail(j);
                 }}
                 className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                Open Full Prep & Eligibility Page
+                Open Full Detail Page
               </button>
               <a
                 href={modalJob.officialApplyUrl}

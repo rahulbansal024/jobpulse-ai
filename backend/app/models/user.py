@@ -145,6 +145,10 @@ class CareerPreference(Base):
     work_modes: Mapped[list] = mapped_column(JSON, default=list)
     sector_preference: Mapped[str] = mapped_column(String(40), default="Both")
     min_salary_lpa: Mapped[float] = mapped_column(Float, default=4.5)
+    education_tiers: Mapped[list] = mapped_column(
+        JSON,
+        default=lambda: ["10th Pass", "12th Pass", "Graduation (Any Degree)", "MCA / CS-IT"],
+    )
     match_weights: Mapped[dict] = mapped_column(JSON, default=dict)
 
     profile: Mapped["Profile"] = relationship(back_populates="preferences")

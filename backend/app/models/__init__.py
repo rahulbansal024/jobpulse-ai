@@ -6,6 +6,7 @@ from app.models.prep import (
     Resource,
     StudyPlan,
     StudyTask,
+    SyllabusProgressRecord,
     TopicMasteryRecord,
 )
 from app.models.studio import AIConversation, InterviewSession, ResumeAnalysis, ResumeFile
@@ -52,6 +53,7 @@ __all__ = [
     "TopicMasteryRecord",
     "QuizQuestionRecord",
     "QuizAttemptRecord",
+    "SyllabusProgressRecord",
     "ResumeFile",
     "ResumeAnalysis",
     "AIConversation",
