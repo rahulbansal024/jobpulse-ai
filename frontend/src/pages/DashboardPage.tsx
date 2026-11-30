@@ -19,6 +19,7 @@ import {
   UserProfile,
 } from '../types';
 import { computeJobMatch, evaluateEligibility } from '../utils/matching';
+import { getTimeAwareGreeting } from '../utils/voiceCoach';
 import { InsightsBarChart, InsightTabConfig } from '../components/charts/InsightsBarChart';
 import { JobCard } from '../components/jobs/JobCard';
 
@@ -134,8 +135,30 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     },
   ];
 
+  const greeting = getTimeAwareGreeting(profile.fullName);
+
   return (
     <div className="space-y-5">
+      {/* Time-Aware Personal Greeting Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200/80 bg-gradient-to-r from-blue-50 via-indigo-50/70 to-white px-4 py-3 shadow-card dark:border-blue-900/50 dark:from-blue-950/40 dark:via-indigo-950/30 dark:to-slate-900">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-xs font-bold text-white shadow-sm">
+            RB
+          </div>
+          <div>
+            <p className="text-sm font-bold text-slate-900 dark:text-white">
+              {greeting.headline}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Rahul&apos;s JobPulse AI · Multi-level matching across 10th, 12th, Graduation &amp; MCA/CS-IT
+            </p>
+          </div>
+        </div>
+        <span className="rounded-full border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-700 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-300">
+          {profile.dailyStudyHours}h/day Prep Target
+        </span>
+      </div>
+
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

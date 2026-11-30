@@ -233,6 +233,7 @@ def test_phase8_real_docx_pdf_upload_ats_tailoring_and_multi_turn_mock(client: T
     assert s_body["turnNumber"] == 1
     assert s_body["totalTurns"] == 4
     assert s_body["isCompleted"] is False
+    assert "rahul" in s_body["interviewerMessage"].lower()
 
     turn2 = client.post(
         "/api/v1/interviews/mock/turn",

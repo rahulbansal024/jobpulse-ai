@@ -12,6 +12,8 @@ import {
   Sparkles,
   Square,
   Target,
+  Volume2,
+  VolumeX,
   Youtube,
 } from 'lucide-react';
 import {
@@ -25,6 +27,11 @@ import { ProvenanceBadge } from '../components/common/ProvenanceBadge';
 import { apiClient } from '../services/api';
 import { inferJobEducationTier } from '../utils/jobFilters';
 import { buildFallbackSyllabusModules, SyllabusModule } from '../utils/syllabusBuilder';
+import {
+  buildOpeningVoiceGreeting,
+  speakCoachText,
+  stopCoachSpeech,
+} from '../utils/voiceCoach';
 
 const STORAGE_KEY = 'jobpulse_syllabus_progress_v1';
 
@@ -167,6 +174,7 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
   } | null>(null);
   const [mockAnswerInput, setMockAnswerInput] = useState('');
   const [mockRoundType, setMockRoundType] = useState<'Mixed' | 'Technical' | 'Behavioral'>('Mixed');
+  const [voiceCoachEnabled, setVoiceCoachEnabled] = useState(true);
 
   useEffect(() => {
     if (questions.length > 0 && mcqProvider === 'default_bank') {
@@ -772,6 +780,23 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !voiceCoachEnabled;
+                  setVoiceCoachEnabled(next);
+                  if (!next) stopCoachSpeech();
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  voiceCoachEnabled
+                    ? 'border-indigo-200 bg-white text-indigo-700 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300'
+                    : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800'
+                }`}
+                title="Toggle Voice Interview & English Coach TTS"
+              >
+                {voiceCoachEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                Voice Coach {voiceCoachEnabled ? 'On' : 'Muted'}
+              </button>
               <select
                 value={mockRoundType}
                 onChange={(e) => setMockRoundType(e.target.value as typeof mockRoundType)}
@@ -784,7 +809,9 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
               <button
                 type="button"
                 onClick={async () => {
+                  const openingVoice = buildOpeningVoiceGreeting(profile.fullName, selectedTarget.title);
                   if (selectedTarget.id.startsWith('job-')) {
+                    const firstQ = `${openingVoice} How have you applied ${selectedTarget.requiredSkills[0] || 'SQL'} in your project and validated edge cases?`;
                     setMockSession({
                       sessionId: 'local-mock',
                       roundType: mockRoundType,
@@ -796,10 +823,11 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
                           turn: 1,
                           role: 'interviewer',
                           category: mockRoundType,
-                          text: `For ${selectedTarget.title}, walk me through how you applied ${selectedTarget.requiredSkills[0] || 'SQL'} in your project and validated edge cases.`,
+                          text: firstQ,
                         },
                       ],
                     });
+                    speakCoachText(firstQ, voiceCoachEnabled);
                     return;
                   }
                   const started = await apiClient.startMockInterview(selectedTarget.id, mockRoundType);
@@ -812,6 +840,11 @@ export const PrepCenterPage: React.FC<PrepCenterPageProps> = ({
                       isCompleted: started.isCompleted,
                       turns: started.turns,
                     });
+                    const firstMsg = started.interviewerMessage || openingVoice;
+                    speakCoachText(
+                      firstMsg.toLowerCase().includes('welcome') ? firstMsg : `${openingVoice} ${firstMsg}`,
+                      voiceCoachEnabled
+                    );
                   }
                 }}
                 className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"

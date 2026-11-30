@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CopilotMessage, JobRecord, NavPage, UserProfile } from '../../types';
 import { computeJobMatch, evaluateEligibility } from '../../utils/matching';
+import { getFirstName } from '../../utils/voiceCoach';
 import { apiClient } from '../../services/api';
 
 interface CopilotPanelProps {
@@ -282,7 +283,7 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
         {/* Context Greeting Card */}
         <div className="rounded-xl border border-white/80 bg-white/85 p-3 shadow-card backdrop-blur-xs dark:border-slate-700/70 dark:bg-slate-900/80">
           <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-200">
-            I see you&apos;re reviewing{' '}
+            Hey {getFirstName(profile.fullName)}! I see you&apos;re reviewing{' '}
             <span className="font-semibold text-slate-900 dark:text-white">
               {activeJob ? activeJob.title : 'your career dashboard'}
             </span>

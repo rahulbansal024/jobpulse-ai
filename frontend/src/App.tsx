@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, CheckCheck, Mail, Menu, Sparkles, X } from 'lucide-react';
 import { apiClient } from './services/api';
+import { getTimeAwareGreeting } from './utils/voiceCoach';
 import { DEFAULT_USER_PROFILE } from './data/defaultProfile';
 import { SAMPLE_JOBS } from './data/sampleJobs';
 import {
@@ -202,7 +203,7 @@ export function App() {
                 <Menu className="h-4 w-4" />
               </button>
               <span className="text-sm font-bold text-slate-900 dark:text-white">
-                JobPulse.ai
+                Rahul&apos;s JobPulse AI
               </span>
             </div>
 
@@ -231,6 +232,16 @@ export function App() {
 
           {/* Main Scrollable Page Area */}
           <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+            {activePage !== 'dashboard' && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-white px-3.5 py-2 text-xs dark:border-slate-800 dark:from-blue-950/30 dark:via-indigo-950/20 dark:to-slate-900">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  {getTimeAwareGreeting(profile.fullName).headline}
+                </span>
+                <span className="text-[11px] font-medium text-brand-600 dark:text-blue-400">
+                  Rahul&apos;s JobPulse AI
+                </span>
+              </div>
+            )}
             {activePage === 'dashboard' && (
               <DashboardPage
                 jobs={jobs}

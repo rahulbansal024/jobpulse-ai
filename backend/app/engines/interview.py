@@ -107,17 +107,18 @@ def _build_round_plan(job: Optional[Job], profile: Profile, round_type: str = "M
     proj_title = profile.projects[0].title if profile.projects else "your primary project"
     role_title = job.title if job else "Software / Data Analyst Role"
     company = job.company if job else "the hiring team"
+    first_name = (profile.full_name or "Rahul").strip().split()[0] or "Rahul"
 
     if round_type == "Technical":
         return [
-            {"category": "Technical Core", "prompt": f"For {role_title}, explain a core concept or trade-off in {skills[0]} with a real example from your work."},
+            {"category": "Technical Core", "prompt": f"Hi {first_name}, welcome to your mock interview for {role_title}. Let's start with your first question: explain a core concept or trade-off in {skills[0]} with a real example from your work."},
             {"category": "Applied Coding / Query", "prompt": f"How would you debug a slow query or performance bottleneck using {skills[min(1, len(skills)-1)]}?"},
             {"category": "System & Edge Cases", "prompt": f"What data validation, edge cases, or error-handling checks do you implement in {proj_title}?"},
             {"category": "Architecture Synthesis", "prompt": f"If requirements doubled in data volume for {proj_title}, what would you refactor first?"},
         ]
     if round_type == "Behavioral":
         return [
-            {"category": "Behavioral (STAR)", "prompt": f"Tell me about a time a bug or data discrepancy blocked progress in {proj_title}. How did you isolate and verify the fix?"},
+            {"category": "Behavioral (STAR)", "prompt": f"Hi {first_name}, welcome to your mock interview for {role_title}. Let's start with your first question: tell me about a time a bug or data discrepancy blocked progress in {proj_title}, and how you verified the fix."},
             {"category": "Collaboration & Ownership", "prompt": "Describe a situation where you received critical feedback or had to meet a tight deadline. How did you adapt?"},
             {"category": "Learning Agility", "prompt": f"Which required skill for {role_title} ({skills[0]}) did you learn most recently, and how did you prove competency?"},
             {"category": "Role Motivation", "prompt": f"Why {role_title} at {company}, and how does your academic/project background align cleanly?"},
@@ -126,7 +127,7 @@ def _build_round_plan(job: Optional[Job], profile: Profile, round_type: str = "M
     return [
         {
             "category": "Technical Foundation",
-            "prompt": f"Welcome to your mock interview for {role_title} at {company}. First question: How have you applied {skills[0]} in practice, and what edge cases did you verify?",
+            "prompt": f"Hi {first_name}, welcome to your mock interview for {role_title} at {company}. Let's start with your first question: how have you applied {skills[0]} in practice, and what edge cases did you verify?",
         },
         {
             "category": "Project Deep-Dive",
@@ -152,13 +153,15 @@ def start_mock_interview(job: Optional[Job], profile: Profile, round_type: str =
     provider = get_llm_provider()
     if provider.is_configured():
         try:
+            first_name = (profile.full_name or "Rahul").strip().split()[0] or "Rahul"
             skills_str = ", ".join((job.required_skills if job else []) or [s.skill_name for s in profile.skills[:5]])
             proj_str = profile.projects[0].title if profile.projects else "academic coursework"
             res = provider.generate_text(
+                f"Candidate First Name: {first_name}\n"
                 f"Role: {job.title if job else 'Technical Role'} at {job.company if job else 'Target Company'}\n"
                 f"Round Focus: {round_type}\nRequired Skills: {skills_str}\nCandidate Project: {proj_str}\n"
-                "Ask ONLY Question 1 (2-3 crisp sentences). Stay honest and practical.",
-                system_prompt="You are a concise Indian technical interviewer running Turn 1 of a 4-turn mock interview.",
+                f"Greet {first_name} warmly by name (e.g. 'Hi {first_name}, welcome to your mock interview. Let's start with your first question.') and ask ONLY Question 1 (2-3 crisp sentences).",
+                system_prompt="You are a concise Indian technical & English voice interview coach running Turn 1 of a 4-turn mock interview.",
             )
             if res.text:
                 first_prompt = res.text.strip()

@@ -77,8 +77,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <path d="M5 9h14M5 15h14M12 3a13 13 0 0 1 0 18" />
               </svg>
             </div>
-            <span className="text-[15px] font-bold tracking-tight text-slate-900 dark:text-white">
-              JobPulse<span className="text-brand-600 dark:text-blue-400">.ai</span>
+            <span className="text-[14px] font-bold leading-tight tracking-tight text-slate-900 dark:text-white">
+              Rahul&apos;s <span className="text-brand-600 dark:text-blue-400">JobPulse AI</span>
             </span>
           </button>
           <button
@@ -212,6 +212,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ? 'Discovery, Gemini AI & DB sync enabled.'
               : 'Start FastAPI on port 8000 for live feeds.'}
           </p>
+        </div>
+
+        <div className="pt-1 text-center">
+          <span className="inline-flex items-center gap-1 rounded-full border border-slate-200/80 bg-slate-50 px-2.5 py-0.5 text-[10px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
+            Built by Rahul Bansal
+          </span>
         </div>
       </div>
     </aside>

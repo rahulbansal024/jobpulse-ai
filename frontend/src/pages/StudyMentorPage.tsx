@@ -28,7 +28,7 @@ const MODES: { id: MentorMode; desc: string }[] = [
 const INITIAL_WELCOME: MentorMessage = {
   id: 'm-1',
   role: 'mentor',
-  text: 'Welcome to Study Mentor! Pick a mode above and choose English, Hindi, or Hinglish. Replies are grounded in your profile skills, weakest tracked topics, and active target jobs.',
+  text: 'Hey Rahul! Ask me any exam, SQL, Python, or analytics doubt in English or Hinglish. Replies are grounded in your profile skills, weakest tracked topics, and active target jobs.',
 };
 
 export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({

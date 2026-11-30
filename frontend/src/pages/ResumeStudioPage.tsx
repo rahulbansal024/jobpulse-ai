@@ -8,12 +8,19 @@ import {
   FolderGit2,
   MessageSquareText,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { JobRecord, UserProfile } from '../types';
 import { computeJobMatch } from '../utils/matching';
 import { MatchRing } from '../components/common/MatchRing';
 import { ProvenanceBadge } from '../components/common/ProvenanceBadge';
 import { apiClient } from '../services/api';
+import {
+  buildOpeningVoiceGreeting,
+  speakCoachText,
+  stopCoachSpeech,
+} from '../utils/voiceCoach';
 
 interface ResumeStudioPageProps {
   profile: UserProfile;
@@ -159,6 +166,7 @@ Certifications: ${profile.certifications.join('; ')}`
     nextSteps: string[];
   } | null>(null);
   const [mockBusy, setMockBusy] = useState(false);
+  const [voiceCoachEnabled, setVoiceCoachEnabled] = useState(true);
   const [coverLetter, setCoverLetter] = useState<string | null>(null);
 
   useEffect(() => {
@@ -838,7 +846,24 @@ Certifications: ${profile.certifications.join('; ')}`
               <ProvenanceBadge tag="AI-Generated Practice" />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !voiceCoachEnabled;
+                  setVoiceCoachEnabled(next);
+                  if (!next) stopCoachSpeech();
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  voiceCoachEnabled
+                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300'
+                    : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800'
+                }`}
+                title="Toggle Voice Interview & English Coach TTS"
+              >
+                {voiceCoachEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                Voice Coach {voiceCoachEnabled ? 'On' : 'Muted'}
+              </button>
               <select
                 value={roundType}
                 onChange={(e) => setRoundType(e.target.value as typeof roundType)}
@@ -857,6 +882,7 @@ Certifications: ${profile.certifications.join('; ')}`
                   setMockCoachNotes([]);
                   setMockAnswer('');
                   setMockCompleted(false);
+                  const openingVoice = buildOpeningVoiceGreeting(profile.fullName, targetJob.title);
                   const res = !targetJob.id.startsWith('job-')
                     ? await apiClient.startMockInterview(targetJob.id, roundType)
                     : null;
@@ -866,7 +892,13 @@ Certifications: ${profile.certifications.join('; ')}`
                     setMockTurns(res.turns);
                     setMockTurnNumber(res.turnNumber);
                     setMockTotalTurns(res.totalTurns);
+                    const firstMsg = res.interviewerMessage || openingVoice;
+                    speakCoachText(
+                      firstMsg.toLowerCase().includes('welcome') ? firstMsg : `${openingVoice} ${firstMsg}`,
+                      voiceCoachEnabled
+                    );
                   } else {
+                    const firstQ = `${openingVoice} How have you applied ${targetJob.requiredSkills[0] ?? 'Python'} in a real project, and what edge cases did you verify?`;
                     setMockSessionId('local-mock');
                     setMockTurnNumber(1);
                     setMockTotalTurns(4);
@@ -875,9 +907,10 @@ Certifications: ${profile.certifications.join('; ')}`
                         turn: 1,
                         role: 'interviewer',
                         category: 'Technical Core',
-                        text: `How have you applied ${targetJob.requiredSkills[0] ?? 'Python'} in a real project, and what edge cases did you verify?`,
+                        text: firstQ,
                       },
                     ]);
+                    speakCoachText(firstQ, voiceCoachEnabled);
                   }
                 }}
                 className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
