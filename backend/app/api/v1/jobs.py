@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -114,6 +115,7 @@ def list_jobs(
     fresher_only: bool = Query(default=False),
     fresher_relevant: bool = Query(default=False),
     skill_relevant: bool = Query(default=False),
+    max_days_old: Optional[int] = Query(default=None, ge=1, le=365),
     db: Session = Depends(get_db),
 ):
     query = db.query(Job)
@@ -163,6 +165,17 @@ def list_jobs(
                 scored_jobs.append((rel_score, j))
         scored_jobs.sort(key=lambda pair: pair[0], reverse=True)
         jobs = [pair[1] for pair in scored_jobs]
+    if max_days_old is not None:
+        cutoff = (datetime.now(timezone.utc).date() - timedelta(days=max_days_old)).isoformat()
+        filtered_by_date = []
+        for j in jobs:
+            pd = (j.posted_date or "").strip()
+            if len(pd) >= 10 and pd[:4].isdigit():
+                if pd[:10] >= cutoff:
+                    filtered_by_date.append(j)
+            else:
+                filtered_by_date.append(j)
+        jobs = filtered_by_date
     if q:
         needle = q.strip().lower()
         jobs = [

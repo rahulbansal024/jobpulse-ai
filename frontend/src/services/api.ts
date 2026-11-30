@@ -80,9 +80,10 @@ class ApiClient {
     }
   }
 
-  async fetchJobs(): Promise<JobRecord[] | null> {
+  async fetchJobs(maxDaysOld?: number): Promise<JobRecord[] | null> {
     try {
-      const res = await fetch(`${API_BASE}/jobs`);
+      const qs = maxDaysOld ? `?max_days_old=${maxDaysOld}` : '';
+      const res = await fetch(`${API_BASE}/jobs${qs}`);
       if (!res.ok) return null;
       return res.json();
     } catch {
@@ -136,7 +137,7 @@ class ApiClient {
     return res.json();
   }
 
-  async runDiscovery(query: string): Promise<{
+  async runDiscovery(query: string, maxDaysOld?: number): Promise<{
     total_inserted: number;
     total_merged: number;
     sources: { source: string; status: string; fetched: number; inserted: number; merged: number; message: string }[];
@@ -145,7 +146,11 @@ class ApiClient {
     const res = await fetch(`${API_BASE}/discovery/run`, {
       method: 'POST',
       headers: this.headers(),
-      body: JSON.stringify({ query, limit_per_source: 8 }),
+      body: JSON.stringify({
+        query,
+        limit_per_source: 8,
+        ...(maxDaysOld ? { max_days_old: maxDaysOld } : {}),
+      }),
     });
     if (!res.ok) return null;
     return res.json();
@@ -364,6 +369,141 @@ class ApiClient {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify({ jobId, count, topicFocus }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchPyqAnalysis(jobId: string): Promise<{
+    jobId: string;
+    title: string;
+    educationTier: string;
+    provider: string;
+    officialArchiveUrl: string;
+    previousYearPapers: Array<{
+      year: number;
+      title: string;
+      officialArchiveUrl: string;
+      pdfSearchUrl: string;
+      solvedPracticeUrl: string;
+    }>;
+    topicAnalysis: {
+      highPriorityTopics: Array<{ topic: string; weightagePct: string; reason: string }>;
+      mediumPriorityTopics: Array<{ topic: string; weightagePct: string; reason: string }>;
+      recurringPatterns: string[];
+      commonMistakes: string[];
+    };
+  } | null> {
+    try {
+      const res = await fetch(`${API_BASE}/prep/${jobId}/pyq-analysis`);
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async generate7DaySmartPlan(jobId: string): Promise<{
+    planId: string;
+    title: string;
+    tasksCreated: number;
+    days: Array<{ id: string; day: number; title: string; scheduledDate: string; durationMins: number }>;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/prep/${jobId}/smart-revision-plan`, {
+        method: 'POST',
+        headers: this.headers(),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async sendPrepAssistantChat(payload: {
+    jobId?: string;
+    language: 'Simple English' | 'Hinglish';
+    message: string;
+    history?: Array<{ role: string; text: string }>;
+  }): Promise<{
+    jobId?: string | null;
+    targetTitle: string;
+    language: string;
+    provider: string;
+    reply: string;
+    syllabusContextUsed: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/prep/assistant-chat`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchVoiceCoachQuestion(
+    mode: string,
+    jobId?: string,
+    questionIndex = 0
+  ): Promise<{
+    mode: string;
+    questionIndex: number;
+    question: string;
+    openingVoicePrompt: string;
+    tip: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/interviews/voice-coach/question`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({ mode, jobId, questionIndex }),
+      });
+      if (!res.ok) return null;
+      return res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async evaluateVoiceCoachAnswer(payload: {
+    mode: string;
+    question: string;
+    transcript: string;
+    jobId?: string;
+  }): Promise<{
+    mode: string;
+    provider: string;
+    overallScoreOutOf10: number;
+    contentScoreOutOf10: number;
+    englishFluencyScoreOutOf10: number;
+    fillerAnalysis: {
+      totalFillers: number;
+      counts: Record<string, number>;
+      wordCount: number;
+      paceNote: string;
+    };
+    grammarCorrections: Array<{ original: string; improved: string; reason: string }>;
+    modelAnswer: string;
+    coachSummary: string;
+  } | null> {
+    if (!(await this.ensureDemoAuth())) return null;
+    try {
+      const res = await fetch(`${API_BASE}/interviews/voice-coach/evaluate`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) return null;
       return res.json();

@@ -601,3 +601,91 @@ def test_github_profile_match_ranks_top_k_without_deep_scanning_irrelevant(clien
     cats = categorize_skills_for_ats(["Python", "SQL", "Power BI", "Communication"], ["SQL", "Python"])
     assert any("Databases & SQL" in c for c in cats)
     assert not any("Communication" in c for c in cats)
+
+
+def test_voice_interview_and_english_coach_endpoints(client: TestClient, monkeypatch):
+    from app.engines import interview as interview_engine
+
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+
+    priv_job = client.get("/api/v1/jobs?sector=Private").json()[0]
+
+    # 1. Opening voice prompt personalized to Rahul
+    q_res = client.post(
+        "/api/v1/interviews/voice-coach/question",
+        json={"mode": "HR & Introduction", "jobId": priv_job["id"], "questionIndex": 0},
+        headers=headers,
+    )
+    assert q_res.status_code == 200
+    q_data = q_res.json()
+    assert q_data["mode"] == "HR & Introduction"
+    assert "Rahul" in q_data["openingVoicePrompt"]
+    assert q_data["question"]
+
+    # 2. Offline evaluation detects filler words + grammar upgrades + scores out of 10
+    class _OfflineProvider:
+        def is_configured(self):
+            return False
+
+    monkeypatch.setattr(interview_engine, "get_llm_provider", lambda: _OfflineProvider())
+    eval_off = client.post(
+        "/api/v1/interviews/voice-coach/evaluate",
+        json={
+            "mode": "HR & Introduction",
+            "question": q_data["question"],
+            "transcript": "um myself rahul and actually I discuss about SQL and Python project where basically I passed out recently.",
+            "jobId": priv_job["id"],
+        },
+        headers=headers,
+    )
+    assert eval_off.status_code == 200
+    e_off = eval_off.json()
+    assert e_off["provider"] == "offline_fallback"
+    assert 1 <= e_off["overallScoreOutOf10"] <= 10
+    assert 1 <= e_off["englishFluencyScoreOutOf10"] <= 10
+    assert e_off["fillerAnalysis"]["totalFillers"] >= 3
+    assert "um" in e_off["fillerAnalysis"]["counts"]
+    assert any("I am" in c["improved"] for c in e_off["grammarCorrections"])
+    assert e_off["modelAnswer"]
+
+    # 3. Gemini-mocked evaluation path
+    class _MockGeminiCoach:
+        def is_configured(self):
+            return True
+
+        def generate_text(self, *_a, **_kw):
+            class _R:
+                provider = "gemini"
+                structured = {
+                    "overallScoreOutOf10": 8.6,
+                    "contentScoreOutOf10": 9.0,
+                    "englishFluencyScoreOutOf10": 8.2,
+                    "grammarCorrections": [
+                        {
+                            "original": "actually I discuss about SQL",
+                            "improved": "I analyzed datasets using SQL",
+                            "reason": "Remove filler 'actually' and drop redundant 'about' after 'discuss'.",
+                        }
+                    ],
+                    "modelAnswer": "I am Rahul Bansal, an MCA candidate with hands-on SQL, Python, and Power BI experience.",
+                    "coachSummary": "Strong technical clarity; trim filler words for executive delivery.",
+                }
+            return _R()
+
+    monkeypatch.setattr(interview_engine, "get_llm_provider", lambda: _MockGeminiCoach())
+    eval_gem = client.post(
+        "/api/v1/interviews/voice-coach/evaluate",
+        json={
+            "mode": "Technical (SQL / Python / Analytics / CS)",
+            "question": "Explain how you used SQL in your project.",
+            "transcript": "Actually I discuss about SQL joins and DENSE_RANK in my restaurant analytics project.",
+            "jobId": priv_job["id"],
+        },
+        headers=headers,
+    )
+    assert eval_gem.status_code == 200
+    e_gem = eval_gem.json()
+    assert e_gem["provider"] == "gemini"
+    assert e_gem["overallScoreOutOf10"] == 8.6
+    assert "I analyzed datasets using SQL" == e_gem["grammarCorrections"][0]["improved"]

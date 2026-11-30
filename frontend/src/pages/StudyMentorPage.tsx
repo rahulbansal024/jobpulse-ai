@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Bot, Languages, Plus, Send, Sparkles } from 'lucide-react';
-import { MentorMode, TopicMastery } from '../types';
+import { Bot, Languages, Mic, Plus, Send, Sparkles } from 'lucide-react';
+import { JobRecord, MentorMode, TopicMastery, UserProfile } from '../types';
 import { ProvenanceBadge } from '../components/common/ProvenanceBadge';
+import { VoiceCoachTab } from '../components/prep/VoiceCoachTab';
 import { apiClient } from '../services/api';
 
 interface StudyMentorPageProps {
   topicMastery: TopicMastery[];
+  profile?: UserProfile;
+  targetJob?: JobRecord | null;
 }
 
 interface MentorMessage {
@@ -33,7 +36,10 @@ const INITIAL_WELCOME: MentorMessage = {
 
 export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
   topicMastery,
+  profile,
+  targetJob,
 }) => {
+  const [section, setSection] = useState<'mentor' | 'voice'>('mentor');
   const [mode, setMode] = useState<MentorMode>('Learn');
   const [language, setLanguage] = useState<'English' | 'Hindi' | 'Hinglish'>('English');
   const [prompt, setPrompt] = useState('');
@@ -159,7 +165,33 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {sessions.length > 0 && (
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => setSection('mentor')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                section === 'mentor'
+                  ? 'bg-white text-brand-600 shadow-sm dark:bg-slate-900 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Bot className="h-3.5 w-3.5" />
+              7-Mode Study Mentor
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('voice')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                section === 'voice'
+                  ? 'bg-white text-brand-600 shadow-sm dark:bg-slate-900 dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Mic className="h-3.5 w-3.5" />
+              Voice & English Coach
+            </button>
+          </div>
+          {section === 'mentor' && sessions.length > 0 && (
             <select
               value={sessionId ?? ''}
               onChange={(e) => {
@@ -201,8 +233,13 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
         </div>
       </div>
 
-      {/* Mode Selector Grid */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+      {/* Voice & English Communication Coach */}
+      {section === 'voice' ? (
+        <VoiceCoachTab profile={profile} targetJob={targetJob ?? undefined} />
+      ) : (
+        <>
+          {/* Mode Selector Grid */}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
         {MODES.map((m) => (
           <button
             key={m.id}
@@ -336,6 +373,8 @@ export const StudyMentorPage: React.FC<StudyMentorPageProps> = ({
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

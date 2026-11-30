@@ -8,10 +8,13 @@ from app.db.seed import create_default_profile_for_user
 from app.db.session import get_db
 from app.engines.prep import (
     build_job_syllabus_and_resources,
+    build_pyq_and_topic_analysis,
+    generate_7_day_smart_revision_plan,
     generate_exam_mcqs_for_job,
     generate_study_plan_for_job,
     get_syllabus_checklist_progress,
     grade_quiz_submission,
+    run_prep_assistant_chat,
     save_syllabus_checklist_progress,
 )
 from app.models.job import Job
@@ -55,6 +58,13 @@ class GenerateMcqRequest(BaseModel):
 
 class SyllabusChecklistPatch(BaseModel):
     completedItems: List[str] = Field(default_factory=list)
+
+
+class PrepAssistantChatRequest(BaseModel):
+    jobId: Optional[str] = None
+    language: str = "Simple English"
+    message: str = Field(..., min_length=1, max_length=1200)
+    history: List[Dict[str, str]] = Field(default_factory=list)
 
 
 def _serialize_task(t: StudyTask) -> Dict[str, Any]:
@@ -143,6 +153,53 @@ def generate_prep_mcqs(
     if not job:
         raise HTTPException(status_code=404, detail="Target job not found.")
     return generate_exam_mcqs_for_job(db, job, count=payload.count, topic_focus=payload.topicFocus)
+
+
+@router.get("/prep/{job_id}/pyq-analysis")
+def get_job_pyq_analysis(job_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Target job not found.")
+    return build_pyq_and_topic_analysis(db, job)
+
+
+@router.post("/prep/{job_id}/smart-revision-plan")
+def create_7_day_smart_revision_plan(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Target job not found.")
+    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    if not profile:
+        profile = create_default_profile_for_user(db, current_user)
+        db.commit()
+        db.refresh(profile)
+    return generate_7_day_smart_revision_plan(db, current_user.id, profile, job)
+
+
+@router.post("/prep/assistant-chat")
+def prep_assistant_chat(
+    payload: PrepAssistantChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    job = db.get(Job, payload.jobId) if payload.jobId else None
+    profile = db.query(Profile).filter(Profile.user_id == current_user.id).first()
+    if not profile:
+        profile = create_default_profile_for_user(db, current_user)
+        db.commit()
+        db.refresh(profile)
+    return run_prep_assistant_chat(
+        db=db,
+        profile=profile,
+        job=job,
+        language=payload.language,
+        message=payload.message,
+        history=payload.history,
+    )
 
 
 @router.get("/study-tasks")

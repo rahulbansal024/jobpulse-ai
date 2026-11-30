@@ -1,3 +1,4 @@
+from typing import Optional
 import httpx
 
 from app.core.config import get_settings
@@ -13,7 +14,12 @@ class AdzunaIndiaSource(BaseJobSource):
     requires_auth = True
     quota_protected = True
 
-    def fetch_jobs(self, query: str = "data analyst", limit: int = 15) -> SourceFetchResult:
+    def fetch_jobs(
+        self,
+        query: str = "data analyst",
+        limit: int = 15,
+        max_days_old: Optional[int] = None,
+    ) -> SourceFetchResult:
         settings = get_settings()
         if not settings.adzuna_app_id or not settings.adzuna_app_key:
             return SourceFetchResult(
@@ -29,6 +35,8 @@ class AdzunaIndiaSource(BaseJobSource):
             "what": query or "data analyst python fresher",
             "content-type": "application/json",
         }
+        if max_days_old is not None and max_days_old > 0:
+            params["max_days_old"] = int(max_days_old)
         try:
             with httpx.Client(timeout=12.0) as client:
                 resp = client.get(self.base_url, params=params)

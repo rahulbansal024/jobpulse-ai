@@ -10,7 +10,9 @@ from app.db.session import get_db
 from app.engines.interview import (
     draft_cover_letter,
     evaluate_interview_answer,
+    evaluate_voice_coach_answer,
     generate_interview_pack,
+    get_voice_coach_question,
     process_mock_turn,
     start_mock_interview,
 )
@@ -92,6 +94,19 @@ class MockInterviewTurnRequest(BaseModel):
     sessionId: str
     answer: str = ""
     finishEarly: bool = False
+
+
+class VoiceCoachQuestionRequest(BaseModel):
+    mode: str = "HR & Introduction"
+    jobId: Optional[str] = None
+    questionIndex: int = 0
+
+
+class VoiceCoachEvaluateRequest(BaseModel):
+    mode: str = "HR & Introduction"
+    question: str
+    transcript: str = Field(..., min_length=1, max_length=3000)
+    jobId: Optional[str] = None
 
 
 def _get_profile(db: Session, user: User) -> Profile:
@@ -456,6 +471,34 @@ def mock_interview_turn_endpoint(
         "turns": outcome["turns"],
         "finalFeedback": outcome["finalFeedback"],
     }
+
+
+@router.post("/interviews/voice-coach/question")
+def voice_coach_question(
+    payload: VoiceCoachQuestionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    job = db.get(Job, payload.jobId) if payload.jobId else None
+    profile = _get_profile(db, current_user)
+    return get_voice_coach_question(payload.mode, profile, job, payload.questionIndex)
+
+
+@router.post("/interviews/voice-coach/evaluate")
+def voice_coach_evaluate(
+    payload: VoiceCoachEvaluateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    job = db.get(Job, payload.jobId) if payload.jobId else None
+    profile = _get_profile(db, current_user)
+    return evaluate_voice_coach_answer(
+        mode=payload.mode,
+        question=payload.question,
+        transcript=payload.transcript,
+        profile=profile,
+        job=job,
+    )
 
 
 @router.post("/applications/cover-letter")

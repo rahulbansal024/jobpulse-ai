@@ -269,3 +269,152 @@ def test_prep_center_syllabus_resources_checklist_and_mcq_generation(client: Tes
     assert gbody["provider"] == "gemini"
     assert len(gbody["questions"]) == 1
     assert "LEFT JOIN" in gbody["questions"][0]["options"]
+
+
+def test_time_window_filter_pyq_analysis_and_prep_assistant_chat(client: TestClient, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.engines import prep as prep_engine
+    from app.providers.sources.adzuna import AdzunaIndiaSource
+
+    auth = client.post("/api/v1/auth/demo-login")
+    headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
+
+    # 1. Verify AdzunaIndiaSource forwards max_days_old (1 / 7 / 30) cleanly
+    from app.providers.sources import adzuna as adzuna_mod
+
+    captured_params = {}
+
+    class _MockSettings:
+        adzuna_app_id = "demo-id"
+        adzuna_app_key = "demo-key"
+
+    class _MockResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"results": []}
+
+    class _MockClient:
+        def __init__(self, timeout=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, params=None):
+            captured_params.update(params or {})
+            return _MockResponse()
+
+    import httpx
+
+    monkeypatch.setattr(adzuna_mod, "get_settings", lambda: _MockSettings())
+    monkeypatch.setattr(httpx, "Client", _MockClient)
+    src = AdzunaIndiaSource()
+    src.fetch_jobs(query="Data Analyst", limit=5, max_days_old=7)
+    assert captured_params.get("max_days_old") == 7
+
+    # 2. Verify GET /api/v1/jobs?max_days_old= filters old vs fresh posted_date
+    fresh_date = datetime.now(timezone.utc).date().isoformat()
+    old_date = (datetime.now(timezone.utc).date() - timedelta(days=20)).isoformat()
+    fresh_res = client.post(
+        "/api/v1/jobs",
+        json={
+            "title": "Fresh SQL Analyst",
+            "company": "TestCorp",
+            "sector": "Private",
+            "location": "Jaipur",
+            "postedDate": fresh_date,
+        },
+        headers=headers,
+    )
+    old_res = client.post(
+        "/api/v1/jobs",
+        json={
+            "title": "Old Archive Analyst",
+            "company": "OldCorp",
+            "sector": "Private",
+            "location": "Jaipur",
+            "postedDate": old_date,
+        },
+        headers=headers,
+    )
+    assert fresh_res.status_code == 201 and old_res.status_code == 201
+
+    jobs_7d = client.get("/api/v1/jobs?sector=Private&max_days_old=7").json()
+    titles_7d = {j["title"] for j in jobs_7d}
+    assert "Fresh SQL Analyst" in titles_7d
+    assert "Old Archive Analyst" not in titles_7d
+
+    jobs_30d = client.get("/api/v1/jobs?sector=Private&max_days_old=30").json()
+    titles_30d = {j["title"] for j in jobs_30d}
+    assert "Fresh SQL Analyst" in titles_30d
+    assert "Old Archive Analyst" in titles_30d
+
+    # 3. Verify PYQ analysis + 7-Day Smart Revision Plan + Prep Assistant Chat (Offline fallback + Gemini mock)
+    class _OfflineProvider:
+        def is_configured(self):
+            return False
+
+    monkeypatch.setattr(prep_engine, "get_llm_provider", lambda: _OfflineProvider())
+
+    mca_job = client.get("/api/v1/gov-notifications?education_tier=MCA%20%2F%20CS-IT").json()[0]
+    pyq = client.get(f"/api/v1/prep/{mca_job['id']}/pyq-analysis")
+    assert pyq.status_code == 200
+    pbody = pyq.json()
+    assert [p["year"] for p in pbody["previousYearPapers"]] == [2025, 2024, 2023, 2022]
+    assert len(pbody["topicAnalysis"]["highPriorityTopics"]) >= 3
+    assert len(pbody["topicAnalysis"]["recurringPatterns"]) >= 2
+
+    plan_res = client.post(f"/api/v1/prep/{mca_job['id']}/smart-revision-plan", headers=headers)
+    assert plan_res.status_code == 200
+    plan_data = plan_res.json()
+    assert plan_data["tasksCreated"] == 7
+    assert len(plan_data["days"]) == 7
+
+    chat_off = client.post(
+        "/api/v1/prep/assistant-chat",
+        json={
+            "jobId": mca_job["id"],
+            "language": "Hinglish",
+            "message": "Explain Normalization simply",
+        },
+        headers=headers,
+    )
+    assert chat_off.status_code == 200
+    c_off = chat_off.json()
+    assert c_off["language"] == "Hinglish"
+    assert c_off["provider"] == "offline_tutor"
+    assert "BCNF" in c_off["reply"]
+
+    class _MockGeminiTutor:
+        def is_configured(self):
+            return True
+
+        def generate_text(self, *_a, **_kw):
+            class _R:
+                provider = "gemini"
+                text = "Hey Rahul! Here are 5 tricky SQL questions tailored for your target exam."
+                structured = None
+            return _R()
+
+    monkeypatch.setattr(prep_engine, "get_llm_provider", lambda: _MockGeminiTutor())
+    chat_gem = client.post(
+        "/api/v1/prep/assistant-chat",
+        json={
+            "jobId": mca_job["id"],
+            "language": "Simple English",
+            "message": "Give 5 tricky SQL questions",
+        },
+        headers=headers,
+    )
+    assert chat_gem.status_code == 200
+    c_gem = chat_gem.json()
+    assert c_gem["provider"] == "gemini"
+    assert c_gem["language"] == "Simple English"
+    assert "SQL" in c_gem["reply"]

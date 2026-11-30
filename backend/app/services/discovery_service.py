@@ -1,3 +1,4 @@
+import inspect
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
@@ -83,6 +84,7 @@ def run_discovery_pipeline(
     limit_per_source: int = 10,
     sources: Optional[List[BaseJobSource]] = None,
     include_quota_sources: bool = True,
+    max_days_old: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Run enabled compliant sources, normalize, deduplicate, and return transparent per-source report."""
     active_sources = sources if sources is not None else ALL_SOURCES
@@ -108,7 +110,11 @@ def run_discovery_pipeline(
             )
             continue
 
-        res = src.fetch_jobs(query=search_term, limit=limit_per_source)
+        sig = inspect.signature(src.fetch_jobs)
+        if "max_days_old" in sig.parameters and max_days_old is not None:
+            res = src.fetch_jobs(query=search_term, limit=limit_per_source, max_days_old=max_days_old)
+        else:
+            res = src.fetch_jobs(query=search_term, limit=limit_per_source)
         inserted = 0
         merged = 0
 
@@ -156,6 +162,7 @@ def run_discovery_pipeline(
     db.commit()
     return {
         "query": query,
+        "max_days_old": max_days_old,
         "expanded_terms": expanded_terms,
         "total_inserted": total_inserted,
         "total_merged": total_merged,

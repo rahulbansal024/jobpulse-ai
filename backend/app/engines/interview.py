@@ -364,3 +364,301 @@ def process_mock_turn(
         "turns": turns,
         "finalFeedback": final_feedback,
     }
+
+
+_FILLER_WORDS = (
+    "um",
+    "uh",
+    "like",
+    "actually",
+    "basically",
+    "you know",
+    "sort of",
+    "kind of",
+    "literally",
+    "so yeah",
+)
+
+
+def get_voice_coach_question(
+    mode: str,
+    profile: Profile,
+    job: Optional[Job] = None,
+    question_index: int = 0,
+) -> Dict[str, Any]:
+    """Return a personalized opening/practice prompt for Voice Interview & English Coach."""
+    first_name = (profile.full_name or "Rahul").strip().split()[0] or "Rahul"
+    role_title = job.title if job else "Data Analyst / IT Role"
+    proj_title = profile.projects[0].title if profile.projects else "your analytics project"
+    skills = list((job.required_skills if job else None) or [s.skill_name for s in profile.skills[:4]]) or ["SQL", "Python"]
+
+    banks: Dict[str, List[Dict[str, str]]] = {
+        "HR & Introduction": [
+            {
+                "question": f"Hi {first_name}, welcome to your mock interview. Please introduce yourself, your MCA/academic background, and why you're excited about {role_title}.",
+                "tip": "Aim for 45–75 seconds: Present (Education & core skills) -> Past (Key project & outcome) -> Future (Why this role).",
+            },
+            {
+                "question": "What is your biggest strength as an analytical or technical candidate, and can you share a real example?",
+                "tip": "Pick one concrete strength (e.g., SQL debugging or structured problem solving) backed by a verified result.",
+            },
+            {
+                "question": "Tell me about a time you faced a tight deadline or tricky error. How did you stay calm and resolve it?",
+                "tip": "Use STAR: Situation -> Task -> Action -> Result.",
+            },
+        ],
+        "Technical (SQL / Python / Analytics / CS)": [
+            {
+                "question": f"Hi {first_name}, welcome to your technical voice round. Explain how you applied {skills[0]} in '{proj_title}' and how you handled edge cases.",
+                "tip": "Mention specific functions, data checks, and why your approach was reliable.",
+            },
+            {
+                "question": "What is the difference between WHERE and HAVING in SQL, and when would you use a window function like DENSE_RANK()?",
+                "tip": "Speak clearly with a short table example so the interviewer can follow easily.",
+            },
+            {
+                "question": "Explain database normalization up to BCNF and why ACID properties matter in real-world systems.",
+                "tip": "Keep definitions crisp: 1NF atomic, 2NF full key, 3NF no transitive, BCNF every determinant superkey.",
+            },
+        ],
+        "Daily English Fluency Practice": [
+            {
+                "question": f"Hi {first_name}! Let's practice clear professional English: Describe your daily study routine and one concept you learned this week in 4–5 clear sentences.",
+                "tip": "Avoid filler words like 'actually', 'basically', and 'like'. Speak in complete sentences.",
+            },
+            {
+                "question": "Explain how a Power BI dashboard or SQL report helps a business manager make a better decision, using simple, confident English.",
+                "tip": "Use transition words like 'First', 'For example', and 'As a result'.",
+            },
+            {
+                "question": "Imagine you are updating your team lead in a morning stand-up: explain what you finished yesterday, what you are working on today, and any blocker.",
+                "tip": "Keep it structured, polite, and under 60 seconds.",
+            },
+        ],
+    }
+
+    norm_mode = mode if mode in banks else "HR & Introduction"
+    choices = banks[norm_mode]
+    idx = question_index % len(choices)
+    chosen = choices[idx]
+    opening = (
+        f"Hi {first_name}, welcome to your mock interview. Let's start with your first question."
+        if idx == 0
+        else f"Great, {first_name}. Here is your next practice question."
+    )
+    return {
+        "mode": norm_mode,
+        "questionIndex": idx,
+        "question": chosen["question"],
+        "openingVoicePrompt": opening,
+        "tip": chosen["tip"],
+    }
+
+
+def _detect_filler_words(transcript: str) -> Dict[str, Any]:
+    low = (transcript or "").lower()
+    counts: Dict[str, int] = {}
+    total = 0
+    for fw in _FILLER_WORDS:
+        matches = len(re.findall(r"(?<![a-z])" + re.escape(fw) + r"(?![a-z])", low))
+        if matches > 0:
+            counts[fw] = matches
+            total += matches
+    words = len((transcript or "").split())
+    if words < 20:
+        pace_note = "Too short — aim for 45–90 words (30–50 seconds) for confident interview depth."
+    elif words > 150:
+        pace_note = "Very detailed — tighten to 60–110 words so key points stay crisp."
+    else:
+        pace_note = "Good pacing and response length for an interview answer."
+    return {
+        "totalFillers": total,
+        "counts": counts,
+        "wordCount": words,
+        "paceNote": pace_note,
+    }
+
+
+def _offline_grammar_and_polish(
+    transcript: str,
+    mode: str,
+    profile: Profile,
+    job: Optional[Job],
+) -> Dict[str, Any]:
+    text = (transcript or "").strip()
+    corrections: List[Dict[str, str]] = []
+
+    if re.search(r"\bmyself\s+[a-z]+", text, re.IGNORECASE):
+        m = re.search(r"myself\s+([a-z]+)", text, re.IGNORECASE)
+        phrase = m.group(0) if m else "Myself ..."
+        name_part = m.group(1).title() if m and m.lastindex else "Rahul"
+        corrections.append(
+            {
+                "original": phrase,
+                "improved": f"I am {name_part}",
+                "reason": "Use 'I am ...' or 'My name is ...' instead of 'Myself ...' in formal interviews.",
+            }
+        )
+    if re.search(r"\bdiscuss\s+about\b", text, re.IGNORECASE):
+        corrections.append(
+            {
+                "original": "discuss about",
+                "improved": "discuss",
+                "reason": "'Discuss' already means 'talk about', so drop 'about'.",
+            }
+        )
+    if re.search(r"\brevert\s+back\b", text, re.IGNORECASE):
+        corrections.append(
+            {
+                "original": "revert back",
+                "improved": "reply / follow up",
+                "reason": "'Revert' means return; in professional English prefer 'reply' or 'follow up'.",
+            }
+        )
+    if re.search(r"\bpassout\b|\bpassed\s+out\b", text, re.IGNORECASE):
+        corrections.append(
+            {
+                "original": "passout / passed out",
+                "improved": "graduated / completed my degree",
+                "reason": "In global professional English, 'graduated' is clearer than 'passed out'.",
+            }
+        )
+    if re.search(r"\bmore\s+better\b", text, re.IGNORECASE):
+        corrections.append(
+            {
+                "original": "more better",
+                "improved": "better / much better",
+                "reason": "'Better' is already a comparative adjective; do not add 'more'.",
+            }
+        )
+    if text and text[0].islower():
+        corrections.append(
+            {
+                "original": text[:40] + ("..." if len(text) > 40 else ""),
+                "improved": text[0].upper() + text[1:40] + ("..." if len(text) > 40 else ""),
+                "reason": "Start sentences cleanly and pause briefly between ideas.",
+            }
+        )
+    if not corrections:
+        corrections.append(
+            {
+                "original": text[:65] + ("..." if len(text) > 65 else "") if text else "Short spoken response",
+                "improved": "Use clear signposting ('First, ... Second, ... As a result, ...') to sound even more structured.",
+                "reason": "Grammar looks solid — adding signposting elevates executive presence.",
+            }
+        )
+
+    first_name = (profile.full_name or "Rahul").strip().split()[0] or "Rahul"
+    role_title = job.title if job else "Data Analyst"
+    skills_str = ", ".join((job.required_skills if job else [])[:3] or [s.skill_name for s in profile.skills[:3]]) or "SQL, Python, and Power BI"
+    proj_title = profile.projects[0].title if profile.projects else "my analytics project"
+
+    if mode == "HR & Introduction":
+        model_answer = (
+            f"I am {profile.full_name or first_name}, an MCA candidate specializing in AI and Data Science with strong hands-on skills in {skills_str}. "
+            f"Recently, I built '{proj_title}' where I cleaned operational datasets, wrote optimized SQL queries, and delivered clear KPI dashboards. "
+            f"I am excited about the {role_title} opportunity because it lets me combine analytical rigor with reliable technical delivery from day one."
+        )
+    elif mode == "Daily English Fluency Practice":
+        model_answer = (
+            "Each morning, I dedicate focused blocks to practicing SQL queries, Python data cleaning, and core computer science concepts. "
+            "This week, I reviewed database normalization and window functions by solving timed practice problems. "
+            "Tracking my mistakes daily helps me improve both technical accuracy and clear communication."
+        )
+    else:
+        model_answer = (
+            f"In '{proj_title}', I applied {skills_str} to clean raw records and validate data integrity before reporting. "
+            "Specifically, I checked for NULL values, duplicate keys, and edge cases using structured queries and assertions. "
+            "As a result, the final metrics and dashboards were accurate, reproducible, and easy for stakeholders to interpret."
+        )
+
+    return {
+        "grammarCorrections": corrections,
+        "modelAnswer": model_answer,
+    }
+
+
+def evaluate_voice_coach_answer(
+    mode: str,
+    question: str,
+    transcript: str,
+    profile: Profile,
+    job: Optional[Job] = None,
+) -> Dict[str, Any]:
+    """
+    Evaluate a spoken or typed interview/English practice answer using Gemini (with offline fallback).
+    Returns scores out of 10, grammar corrections, filler-word & pace analysis, and a model answer.
+    """
+    ans = (transcript or "").strip()
+    filler_analysis = _detect_filler_words(ans)
+    words = filler_analysis["wordCount"]
+    fillers = filler_analysis["totalFillers"]
+
+    # Deterministic baseline scoring out of 10
+    low = ans.lower()
+    req_skills = [s.lower() for s in ((job.required_skills if job else []) or [sk.skill_name for sk in profile.skills[:5]])]
+    skill_hits = sum(1 for sk in req_skills if sk in low)
+
+    content_score = 4.5 + min(3.0, words / 20.0) + min(2.0, skill_hits * 0.8)
+    if any(c in low for c in ("because", "result", "example", "verified", "project", "query", "data")):
+        content_score += 0.5
+    content_score = round(min(9.5, max(2.0, content_score)), 1)
+
+    fluency_score = 5.5 + min(3.0, words / 22.0) - min(3.0, fillers * 0.7)
+    if words < 12:
+        fluency_score = min(fluency_score, 4.5)
+    fluency_score = round(min(9.5, max(2.0, fluency_score)), 1)
+
+    overall_score = round((content_score * 0.5 + fluency_score * 0.5), 1)
+    offline_polish = _offline_grammar_and_polish(ans, mode, profile, job)
+    grammar_corrections = offline_polish["grammarCorrections"]
+    model_answer = offline_polish["modelAnswer"]
+    coach_summary = (
+        f"Content {content_score}/10 · Fluency {fluency_score}/10 · "
+        f"{fillers} filler word(s) detected across {words} words. {filler_analysis['paceNote']}"
+    )
+    used_provider = "offline_fallback"
+
+    provider = get_llm_provider()
+    if provider.is_configured() and ans:
+        try:
+            prompt = (
+                f"Mode: {mode}\nQuestion: {question}\nCandidate Transcript: {ans}\n"
+                f"Detected Fillers: {filler_analysis['counts']}\n"
+                "Return ONLY valid JSON with keys:\n"
+                "- overallScoreOutOf10 (number 1..10)\n"
+                "- contentScoreOutOf10 (number 1..10)\n"
+                "- englishFluencyScoreOutOf10 (number 1..10)\n"
+                "- grammarCorrections: list of 1-3 objects {original, improved, reason}\n"
+                "- modelAnswer: crisp 3-4 sentence professional model answer\n"
+                "- coachSummary: 1-2 encouraging sentences of actionable feedback"
+            )
+            res = provider.generate_text(
+                prompt,
+                system_prompt="You are a warm, constructive Indian English & Technical Interview Coach. Output JSON only.",
+            )
+            parsed = res.structured or {}
+            if isinstance(parsed, dict) and parsed.get("modelAnswer"):
+                overall_score = round(float(parsed.get("overallScoreOutOf10", overall_score)), 1)
+                content_score = round(float(parsed.get("contentScoreOutOf10", content_score)), 1)
+                fluency_score = round(float(parsed.get("englishFluencyScoreOutOf10", fluency_score)), 1)
+                if isinstance(parsed.get("grammarCorrections"), list) and parsed["grammarCorrections"]:
+                    grammar_corrections = parsed["grammarCorrections"][:4]
+                model_answer = str(parsed["modelAnswer"]).strip()
+                if parsed.get("coachSummary"):
+                    coach_summary = str(parsed["coachSummary"]).strip()
+                used_provider = res.provider
+        except Exception:
+            pass
+
+    return {
+        "mode": mode,
+        "provider": used_provider,
+        "overallScoreOutOf10": overall_score,
+        "contentScoreOutOf10": content_score,
+        "englishFluencyScoreOutOf10": fluency_score,
+        "fillerAnalysis": filler_analysis,
+        "grammarCorrections": grammar_corrections,
+        "modelAnswer": model_answer,
+        "coachSummary": coach_summary,
+    }

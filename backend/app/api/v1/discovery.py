@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -21,6 +21,7 @@ class DiscoveryRunRequest(BaseModel):
     query: str = Field(default="data analyst", max_length=120)
     limit_per_source: int = Field(default=10, ge=1, le=25)
     include_quota_sources: bool = True
+    max_days_old: Optional[int] = Field(default=None, ge=1, le=90)
 
 
 class IngestUrlRequest(BaseModel):
@@ -68,6 +69,7 @@ def run_discovery(
         query=payload.query,
         limit_per_source=payload.limit_per_source,
         include_quota_sources=payload.include_quota_sources,
+        max_days_old=payload.max_days_old,
     )
 
 

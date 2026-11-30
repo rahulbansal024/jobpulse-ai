@@ -80,6 +80,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
   const [sectorFilter, setSectorFilter] = useState<'All' | SectorType>('Private');
   const [workModeFilter, setWorkModeFilter] = useState<'All' | WorkMode>('All');
   const [tierChip, setTierChip] = useState<'All Eligible' | EducationTier>('All Eligible');
+  const [postedWithinDays, setPostedWithinDays] = useState<1 | 7 | 30>(7);
   const [fresherOnly, setFresherOnly] = useState(true);
   const [educationRoleOnly, setEducationRoleOnly] = useState(true);
   const [rolePreset, setRolePreset] = useState<(typeof TARGET_ROLE_PILLS)[number]>('All Target Roles');
@@ -107,31 +108,56 @@ export const JobsPage: React.FC<JobsPageProps> = ({
       ? rolePreset
       : 'Data Analyst SQL Python Power BI');
   const portalLocation = locationFilter.trim() || 'India';
+  const portalCity = locationFilter.trim() || profile.city || 'Jaipur';
   const portalSlug = slugifyPortalQuery(portalQuery);
+  const linkedinTpr =
+    postedWithinDays === 1 ? 'r86400' : postedWithinDays === 7 ? 'r604800' : 'r2592000';
+  const fresherExpParam = fresherOnly ? '0' : '0-2';
   const portalLinks = [
     {
-      name: 'LinkedIn Jobs (24h · Entry)',
-      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(portalQuery)}&location=${encodeURIComponent(portalLocation)}&f_TPR=r86400&f_E=2`,
-      badge: 'Past 24h',
+      name: `LinkedIn (${postedWithinDays === 1 ? '24h' : postedWithinDays === 7 ? '7d' : '30d'})`,
+      url: `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(portalQuery)}&location=${encodeURIComponent(portalLocation)}&f_TPR=${linkedinTpr}&f_E=1,2`,
       cls: 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300',
     },
     {
-      name: 'Naukri (0–2 yrs)',
-      url: `https://www.naukri.com/${portalSlug}-jobs?experience=0&k=${encodeURIComponent(portalQuery)}&l=${encodeURIComponent(portalLocation)}`,
-      badge: '0–2 yrs',
+      name: `Naukri (${postedWithinDays}d · 0–2y)`,
+      url: `https://www.naukri.com/${portalSlug}-jobs?experience=${fresherExpParam}&jobAge=${postedWithinDays}&k=${encodeURIComponent(portalQuery)}&l=${encodeURIComponent(portalLocation)}`,
       cls: 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300',
     },
     {
-      name: 'Internshala (Fresher)',
+      name: `Indeed India (${postedWithinDays}d)`,
+      url: `https://in.indeed.com/jobs?q=${encodeURIComponent(portalQuery)}&l=${encodeURIComponent(portalLocation)}&fromage=${postedWithinDays}`,
+      cls: 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-300',
+    },
+    {
+      name: 'Internshala',
       url: `https://internshala.com/jobs/keywords-${encodeURIComponent(portalQuery)}/`,
-      badge: 'Fresher / Intern',
       cls: 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
     },
     {
-      name: 'Indeed India (Entry Level)',
-      url: `https://in.indeed.com/jobs?q=${encodeURIComponent(portalQuery)}&l=${encodeURIComponent(portalLocation)}&fromage=3`,
-      badge: 'Live Feed',
-      cls: 'border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-300',
+      name: `WorkIndia (${portalCity})`,
+      url: `https://www.workindia.in/jobs/?search=${encodeURIComponent(`${portalQuery} ${portalCity}`)}`,
+      cls: 'border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300',
+    },
+    {
+      name: 'Foundit (Monster)',
+      url: `https://www.foundit.in/srp/results?query=${encodeURIComponent(portalQuery)}&locations=${encodeURIComponent(portalLocation)}&experienceRanges=0~2`,
+      cls: 'border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100 dark:border-purple-800 dark:bg-purple-950/60 dark:text-purple-300',
+    },
+    {
+      name: 'Apna',
+      url: `https://apna.co/jobs?text=${encodeURIComponent(portalQuery)}&location=${encodeURIComponent(portalCity)}`,
+      cls: 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+    },
+    {
+      name: 'Shine',
+      url: `https://www.shine.com/job-search/${portalSlug}-jobs?q=${encodeURIComponent(portalQuery)}&loc=${encodeURIComponent(portalLocation)}`,
+      cls: 'border-cyan-200 bg-cyan-50 text-cyan-700 hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300',
+    },
+    {
+      name: 'Unstop',
+      url: `https://unstop.com/jobs?searchTerm=${encodeURIComponent(portalQuery)}`,
+      cls: 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300',
     },
   ];
 
@@ -180,6 +206,13 @@ export const JobsPage: React.FC<JobsPageProps> = ({
         }
         if (internshipOnly && job.employmentType !== 'Internship') return false;
         if (match.overallScore < minMatch) return false;
+        if (job.postedDate && /^\d{4}-\d{2}-\d{2}/.test(job.postedDate)) {
+          const postedTs = Date.parse(job.postedDate.slice(0, 10));
+          if (!Number.isNaN(postedTs)) {
+            const ageDays = Math.floor((Date.now() - postedTs) / 86400000);
+            if (ageDays > postedWithinDays) return false;
+          }
+        }
         if (
           loc &&
           !`${job.city} ${job.state} ${job.workMode}`.toLowerCase().includes(loc)
@@ -216,6 +249,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
     hideRiskAlerts,
     hideSampleData,
     minMatch,
+    postedWithinDays,
     sortBy,
   ]);
 
@@ -247,7 +281,7 @@ export const JobsPage: React.FC<JobsPageProps> = ({
     }
     setIsScanning(true);
     setDiscoveryReport(null);
-    const res = await apiClient.runDiscovery(search || 'data analyst');
+    const res = await apiClient.runDiscovery(search || portalQuery || 'data analyst', postedWithinDays);
     setIsScanning(false);
     if (!res) {
       setDiscoveryReport('Discovery request failed. Check backend logs.');
@@ -534,47 +568,95 @@ export const JobsPage: React.FC<JobsPageProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800">
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-            <GraduationCap className="h-3.5 w-3.5 text-brand-600" />
-            Education Tier:
-          </span>
-          {(['All Eligible', ...EDUCATION_TIERS] as const).map((tierOption) => (
-            <button
-              key={tierOption}
-              type="button"
-              onClick={() => setTierChip(tierOption)}
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
-                tierChip === tierOption
-                  ? 'bg-indigo-600 text-white'
-                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-              }`}
-            >
-              {tierOption}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+              <GraduationCap className="h-3.5 w-3.5 text-brand-600" />
+              Education Tier:
+            </span>
+            {(['All Eligible', ...EDUCATION_TIERS] as const).map((tierOption) => (
+              <button
+                key={tierOption}
+                type="button"
+                onClick={() => setTierChip(tierOption)}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                  tierChip === tierOption
+                    ? 'bg-indigo-600 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {tierOption}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+              <Calendar className="h-3.5 w-3.5 text-emerald-600" />
+              Posted Within:
+            </span>
+            {(
+              [
+                { days: 1 as const, label: 'Last 24 Hours' },
+                { days: 7 as const, label: 'Last 1 Week' },
+                { days: 30 as const, label: 'Last 1 Month' },
+              ]
+            ).map((opt) => (
+              <button
+                key={opt.days}
+                type="button"
+                onClick={() => setPostedWithinDays(opt.days)}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                  postedWithinDays === opt.days
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-emerald-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* 1-Click Live Portal Launcher Bar */}
       <div className="rounded-xl border border-blue-200/80 bg-gradient-to-r from-blue-50/70 via-indigo-50/50 to-white p-3.5 shadow-card dark:border-blue-900/50 dark:from-blue-950/30 dark:via-indigo-950/20 dark:to-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-xs font-bold text-slate-900 dark:text-white">
-              Search Live Across Top Portals (1-Click)
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Pre-filtered live links for <strong>{portalQuery}</strong> ({portalLocation}) — opens in a new tab.
-            </p>
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-slate-900 dark:text-white">
+                Search Live Across Top Indian Portals (1-Click)
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Pre-filtered for <strong>{portalQuery}</strong> · {portalLocation} ·{' '}
+                <strong>
+                  {postedWithinDays === 1
+                    ? 'Last 24 Hours'
+                    : postedWithinDays === 7
+                      ? 'Last 1 Week'
+                      : 'Last 1 Month'}
+                </strong>{' '}
+                ({fresherOnly ? 'Fresher / 0–2 yrs' : 'All Exp'})
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={handleRunDiscovery}
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-blue-50 disabled:opacity-50 dark:border-blue-800 dark:bg-slate-900 dark:text-blue-300"
+            >
+              <RefreshCw className={`h-3 w-3 ${isScanning ? 'animate-spin' : ''}`} />
+              {isScanning ? 'Syncing Adzuna...' : `Sync Adzuna (${postedWithinDays}d)`}
+            </button>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {portalLinks.map((portal) => (
               <a
                 key={portal.name}
                 href={portal.url}
                 target="_blank"
                 rel="noreferrer"
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${portal.cls}`}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${portal.cls}`}
               >
                 <span>{portal.name}</span>
                 <ExternalLink className="h-3 w-3" />

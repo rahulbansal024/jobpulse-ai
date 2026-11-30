@@ -62,7 +62,9 @@ export function App() {
   const [apiConnected, setApiConnected] = useState(false);
   const [copilotTrigger, setCopilotTrigger] = useState<{ job: JobRecord; ts: number } | null>(null);
   const [prepTargetJobId, setPrepTargetJobId] = useState<string | null>(null);
-  const [prepInitialTab, setPrepInitialTab] = useState<'syllabus' | 'mock' | 'interview' | 'planner' | 'resources'>('syllabus');
+  const [prepInitialTab, setPrepInitialTab] = useState<
+    'syllabus' | 'pyq' | 'assistant' | 'voice' | 'mock' | 'interview' | 'planner' | 'resources'
+  >('syllabus');
 
   useEffect(() => {
     let active = true;
@@ -135,7 +137,7 @@ export function App() {
 
   const openJobInPrep = (
     job: JobRecord,
-    tab: 'syllabus' | 'mock' | 'interview' | 'planner' | 'resources' = 'syllabus'
+    tab: 'syllabus' | 'pyq' | 'assistant' | 'voice' | 'mock' | 'interview' | 'planner' | 'resources' = 'syllabus'
   ) => {
     setSelectedJob(job);
     setPrepTargetJobId(job.id);
@@ -318,6 +320,11 @@ export function App() {
                 profile={profile}
                 initialTargetId={prepTargetJobId}
                 initialTab={prepInitialTab}
+                onRefreshStudyTasks={async () => {
+                  if (!apiConnected) return;
+                  const refreshed = await apiClient.fetchStudyTasks();
+                  if (refreshed) setStudyTasks(refreshed);
+                }}
                 onToggleTask={async (id) => {
                   const target = studyTasks.find((t) => t.id === id);
                   const nextState = target ? !target.completed : true;
@@ -359,7 +366,7 @@ export function App() {
             )}
 
             {activePage === 'mentor' && (
-              <StudyMentorPage topicMastery={topicMastery} />
+              <StudyMentorPage topicMastery={topicMastery} profile={profile} targetJob={selectedJob} />
             )}
 
             {activePage === 'applications' && (

@@ -913,3 +913,440 @@ def grade_quiz_submission(
         "suggestedRevisionTasks": suggested_tasks,
         "results": results,
     }
+
+
+def _resolve_official_pyq_archive(job: Job) -> str:
+    hay = f"{job.title} {job.company} {job.organization}".lower()
+    if "ssc" in hay:
+        return "https://ssc.gov.in/portal/answer-key"
+    if "ibps" in hay:
+        return "https://www.ibps.in/"
+    if "rpsc" in hay:
+        return "https://rpsc.rajasthan.gov.in/previousquestionpapers"
+    if "rssb" in hay or "rsmssb" in hay:
+        return "https://rssb.rajasthan.gov.in/questionpapers"
+    if "nic" in hay or "nielit" in hay:
+        return "https://www.nielit.gov.in/"
+    if "isro" in hay:
+        return "https://www.isro.gov.in/Careers.html"
+    if "drdo" in hay:
+        return "https://www.drdo.gov.in/careers"
+    if "rrb" in hay:
+        return "https://www.rrbapply.gov.in/"
+    return job.official_notification_url or job.official_apply_url or "https://www.ncs.gov.in/"
+
+
+def build_pyq_and_topic_analysis(db: Session, job: Job) -> Dict[str, Any]:
+    """
+    Build Previous Year Question Paper (PYQ) finder links (2025..2022) and
+    AI-assisted + structured high-weightage topic & pattern analysis for a job/exam.
+    """
+    tier = getattr(job, "education_tier", None) or infer_education_tier(
+        job.title, job.degree_requirements, job.description, job.sector
+    )
+    syllabus = build_job_syllabus_and_resources(db, job)
+    sections = syllabus["syllabusSections"]
+    official_archive = _resolve_official_pyq_archive(job)
+
+    clean_exam = re.sub(r"\([^)]*\)", "", job.title).split("—")[0].strip() or job.title
+    years = [2025, 2024, 2023, 2022]
+    previous_year_papers = [
+        {
+            "year": yr,
+            "title": f"{clean_exam} {yr} Previous Year Paper & Solution",
+            "officialArchiveUrl": official_archive,
+            "pdfSearchUrl": f"https://www.google.com/search?q={quote_plus(f'{clean_exam} {yr} previous year question paper PDF with solution')}",
+            "solvedPracticeUrl": f"https://www.google.com/search?q={quote_plus(f'site:testbook.com OR site:geeksforgeeks.org {clean_exam} {yr} question paper')}",
+        }
+        for yr in years
+    ]
+
+    # Deterministic Pareto 80/20 topic weightage baseline
+    high_priority: List[Dict[str, str]] = []
+    medium_priority: List[Dict[str, str]] = []
+    if job.sector == "Private":
+        req = list(job.required_skills or ["SQL", "Python", "Excel"])
+        high_priority = [
+            {
+                "topic": f"{req[0]} Core & Query/Coding Scenarios" if req else "SQL Window Functions & Joins",
+                "weightagePct": "35%",
+                "reason": "Tested in almost every live screening and technical round.",
+            },
+            {
+                "topic": f"{req[min(1, len(req) - 1)]} Applied Data Cleaning & Analysis",
+                "weightagePct": "25%",
+                "reason": "Core day-to-day responsibility and take-home/case assignment focus.",
+            },
+            {
+                "topic": "KPI Dashboards, Metrics & Case Walkthrough",
+                "weightagePct": "15%",
+                "reason": "Evaluates business impact, funnel thinking, and project defense.",
+            },
+        ]
+        medium_priority = [
+            {
+                "topic": sk,
+                "weightagePct": "10–12%",
+                "reason": "Quick-win differentiator for shortlist ranking.",
+            }
+            for sk in (list(job.preferred_skills or []) + req[2:])[:3]
+        ] or [
+            {
+                "topic": "Git, APIs & Edge-Case Testing",
+                "weightagePct": "15%",
+                "reason": "Clean engineering hygiene during technical interviews.",
+            }
+        ]
+        recurring = [
+            "Writing CTEs + DENSE_RANK() / LAG() queries on order/user retention tables.",
+            "Handling NULLs, duplicate rows, and date joins cleanly in SQL & Pandas.",
+            "Defending project metrics without exaggerating unverified numbers.",
+        ]
+        mistakes = [
+            "Using WHERE instead of HAVING on aggregated metrics.",
+            "Forgetting NULL edge cases in LEFT JOIN / NOT IN subqueries.",
+            "Listing tools on resume without explaining trade-offs or validation.",
+        ]
+    elif tier in ("10th Pass", "12th Pass"):
+        high_priority = [
+            {
+                "topic": "Computer Operations, MS Excel & Office Shortcuts",
+                "weightagePct": "25–30%",
+                "reason": "High-scoring qualifying/skill module for DEO, LDC & Computer Operator posts.",
+            },
+            {
+                "topic": "Percentage, Ratio, Average & Time-Work (Arithmetic)",
+                "weightagePct": "25%",
+                "reason": "Top 20% arithmetic chapters yielding predictable direct marks.",
+            },
+            {
+                "topic": "Series, Coding-Decoding & Analogy (Reasoning)",
+                "weightagePct": "20%",
+                "reason": "Highest accuracy-per-minute quick-win section.",
+            },
+        ]
+        medium_priority = [
+            {"topic": "Typing Speed & Formatting Accuracy (35 WPM / DEO)", "weightagePct": "15%", "reason": "Mandatory qualifying skill stage."},
+            {"topic": "Static GK, Polity & Recent 6-Month Current Affairs", "weightagePct": "15%", "reason": "Boosts final merit score without lengthy calculations."},
+        ]
+        recurring = [
+            "Direct MS Excel formula & shortcut MCQs (COUNTIF, VLOOKUP, Ctrl+1, Ctrl+;).",
+            "BODMAS simplification, ratio splits, and alternating-series reasoning questions.",
+            "Basic hardware/memory hierarchy (RAM vs ROM vs Cache) & internet protocols.",
+        ]
+        mistakes = [
+            "Spending 2+ minutes on a single tricky puzzle instead of skipping and returning.",
+            "Ignoring Hindi/English typing practice until after Tier-I results.",
+            "Guessing blindly in negative-marking GK sections.",
+        ]
+    elif tier == "Graduation (Any Degree)":
+        high_priority = [
+            {
+                "topic": "Data Interpretation (Tables, Bar/Pie) & Arithmetic Core",
+                "weightagePct": "30%",
+                "reason": "Forms the bulk of Tier-I/II & Banking/SSC Prelims-Mains scoring.",
+            },
+            {
+                "topic": "Puzzles, Seating Arrangement & Syllogism",
+                "weightagePct": "25%",
+                "reason": "High-weightage reasoning block with repeatable rule-based patterns.",
+            },
+            {
+                "topic": "Computer Knowledge, MS Excel & DBMS/SQL Basics",
+                "weightagePct": "15–20%",
+                "reason": "Crucial qualifying/merit edge in SSC CGL Tier-II, IBPS Mains & RSSB IA/CET.",
+            },
+        ]
+        medium_priority = [
+            {"topic": "Reading Comprehension, Cloze Test & Error Spotting", "weightagePct": "15%", "reason": "Consistent scoring section with daily reading."},
+            {"topic": "Static / Rajasthan / Banking Awareness", "weightagePct": "15%", "reason": "High ROI per revision hour."},
+        ]
+        recurring = [
+            "Ratio-based DI caselets combining percentage change and averages.",
+            "Either/Or & Only-a-few syllogism statements in Banking/SSC reasoning.",
+            "OSI layers, shortcut keys, DBMS primary/foreign keys & cyber-safety MCQs.",
+        ]
+        mistakes = [
+            "Starting Mains prep without mastering percentage-to-fraction mental conversions.",
+            "Treating Computer Knowledge module lightly (causes disqualification in SSC/RSSB).",
+            "Over-attempting low-confidence English/GK questions under negative marking.",
+        ]
+    else:
+        # MCA / CS-IT
+        high_priority = [
+            {
+                "topic": "DBMS, Normalization (1NF–BCNF), SQL Joins & ACID",
+                "weightagePct": "25%",
+                "reason": "Highest recurring weightage across IBPS SO IT, NIC Scientist-B, RPSC & RSSB.",
+            },
+            {
+                "topic": "Computer Networks (OSI, TCP/IP, CIDR Subnetting & Routing)",
+                "weightagePct": "22%",
+                "reason": "Every CS/IT exam features 6–12 numerical/conceptual subnetting & protocol questions.",
+            },
+            {
+                "topic": "Operating Systems (Scheduling, Deadlocks, Virtual Memory/Paging)",
+                "weightagePct": "18%",
+                "reason": "Predictable GATE/ISRO/NIC style numericals and Banker's algorithm traps.",
+            },
+        ]
+        medium_priority = [
+            {"topic": "Data Structures, Trees/Graphs & Time Complexity", "weightagePct": "15%", "reason": "High-yield MCQs on BST/AVL, traversals & Big-O."},
+            {"topic": "OOP (Java/Python/C++), SDLC & Generic Aptitude", "weightagePct": "20%", "reason": "Decides Paper-I/Screening cutoff and RPSC Paper-II."},
+        ]
+        recurring = [
+            "Finding highest normal form (2NF vs 3NF vs BCNF) from functional dependencies.",
+            "Calculating usable hosts / broadcast address for /25, /26, /27 CIDR subnets.",
+            "Page fault count (FIFO vs LRU), turnaround time, and Belady's anomaly.",
+        ]
+        mistakes = [
+            "Confusing 3NF (no transitive dependency on non-prime) with BCNF (every determinant is superkey).",
+            "Forgetting to subtract 2 (network + broadcast) in host count formulas.",
+            "Neglecting the 35% Generic / Aptitude section in NIC Scientist-B or Prelims in IBPS SO.",
+        ]
+
+    used_provider = "structured_analyzer"
+    provider = get_llm_provider()
+    if provider.is_configured():
+        try:
+            prompt = (
+                f"Analyze PYQ weightage for: {job.title} ({job.organization}, Tier: {tier}).\n"
+                f"Syllabus Modules: {', '.join(s['subject'] for s in sections)}\n"
+                "Return ONLY JSON with keys:\n"
+                "- highPriorityTopics: list of 3 objects {topic, weightagePct, reason}\n"
+                "- mediumPriorityTopics: list of 2 objects {topic, weightagePct, reason}\n"
+                "- recurringPatterns: list of 3 concise bullet strings\n"
+                "- commonMistakes: list of 3 concise bullet strings\n"
+                "Stay factual and practical; never invent specific leaked exam dates."
+            )
+            res = provider.generate_text(
+                prompt,
+                system_prompt="You are an Indian competitive exam & tech hiring strategist. Output valid JSON only.",
+            )
+            parsed = res.structured or {}
+            if isinstance(parsed.get("highPriorityTopics"), list) and parsed["highPriorityTopics"]:
+                high_priority = parsed["highPriorityTopics"][:4]
+                if isinstance(parsed.get("mediumPriorityTopics"), list) and parsed["mediumPriorityTopics"]:
+                    medium_priority = parsed["mediumPriorityTopics"][:3]
+                if isinstance(parsed.get("recurringPatterns"), list) and parsed["recurringPatterns"]:
+                    recurring = [str(x) for x in parsed["recurringPatterns"][:4]]
+                if isinstance(parsed.get("commonMistakes"), list) and parsed["commonMistakes"]:
+                    mistakes = [str(x) for x in parsed["commonMistakes"][:4]]
+                used_provider = res.provider
+        except Exception:
+            pass
+
+    return {
+        "jobId": job.id,
+        "title": job.title,
+        "educationTier": tier,
+        "provider": used_provider,
+        "officialArchiveUrl": official_archive,
+        "previousYearPapers": previous_year_papers,
+        "topicAnalysis": {
+            "highPriorityTopics": high_priority,
+            "mediumPriorityTopics": medium_priority,
+            "recurringPatterns": recurring,
+            "commonMistakes": mistakes,
+        },
+    }
+
+
+def generate_7_day_smart_revision_plan(
+    db: Session,
+    user_id: str,
+    profile: Profile,
+    job: Job,
+) -> Dict[str, Any]:
+    """Create a 7-day smart revision sprint prioritizing top 20% high-weightage PYQ topics."""
+    analysis = build_pyq_and_topic_analysis(db, job)
+    high = [t["topic"] for t in analysis["topicAnalysis"]["highPriorityTopics"]]
+    med = [t["topic"] for t in analysis["topicAnalysis"]["mediumPriorityTopics"]]
+    hours = profile.daily_study_hours or 4
+    mins = max(45, min(120, hours * 20))
+    today = datetime.now(timezone.utc).date()
+
+    day_templates = [
+        ("Day 1 — High-Weightage Sprint 1", high[0] if len(high) > 0 else "Core Fundamentals"),
+        ("Day 2 — High-Weightage Sprint 2", high[1] if len(high) > 1 else "Applied Problem Solving"),
+        ("Day 3 — High-Weightage Sprint 3 + PYQs", high[2] if len(high) > 2 else "PYQ Pattern Drill"),
+        ("Day 4 — Quick-Win Module", med[0] if len(med) > 0 else "Speed & Accuracy"),
+        ("Day 5 — Secondary Module & Edge Cases", med[1] if len(med) > 1 else "Mistake Audit"),
+        ("Day 6 — Mixed PYQ Timed Drill (2023–2025)", f"{job.title} Past Paper Practice"),
+        ("Day 7 — Full Mock + Common Traps Review", "Spaced Revision & Weak Topic Cleanup"),
+    ]
+
+    plan = StudyPlan(
+        user_id=user_id,
+        job_id=job.id,
+        title=f"7-Day Smart Revision: {job.title}",
+        target_date=(today + timedelta(days=7)).isoformat(),
+        daily_hours=hours,
+        roadmap_json={
+            "planType": "7-Day Smart PYQ Revision",
+            "highPriority": high,
+            "mediumPriority": med,
+        },
+    )
+    db.add(plan)
+    db.flush()
+
+    days_out = []
+    for idx, (day_label, focus_topic) in enumerate(day_templates):
+        sched = (today + timedelta(days=idx)).isoformat()
+        t = StudyTask(
+            study_plan_id=plan.id,
+            user_id=user_id,
+            title=f"{day_label}: {focus_topic}",
+            subject=job.category or "Smart Revision",
+            target_job_or_exam=job.title,
+            scheduled_date=sched,
+            duration_mins=mins,
+            completed=False,
+            notes="Generated by 7-Day Smart PYQ Revision Analyzer.",
+        )
+        db.add(t)
+        db.flush()
+        days_out.append(
+            {
+                "id": t.id,
+                "day": idx + 1,
+                "title": t.title,
+                "scheduledDate": sched,
+                "durationMins": mins,
+            }
+        )
+
+    db.commit()
+    return {
+        "planId": plan.id,
+        "title": plan.title,
+        "tasksCreated": len(days_out),
+        "days": days_out,
+    }
+
+
+def run_prep_assistant_chat(
+    db: Session,
+    profile: Optional[Profile],
+    job: Optional[Job],
+    language: str,
+    message: str,
+    history: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """
+    Context-aware Prep Chatbot Assistant inside Prep Center supporting
+    'Simple English' and 'Hinglish' grounded in the active exam/role syllabus.
+    """
+    norm_lang = "Hinglish" if "hinglish" in (language or "").lower() else "Simple English"
+    first_name = (profile.full_name if profile else "Rahul").strip().split()[0] or "Rahul"
+    syllabus_summary = "SQL, Python, Power BI, Excel, DBMS, Reasoning, Aptitude"
+    target_title = "General Exam & Role Prep"
+
+    if job is not None:
+        target_title = job.title
+        syl = build_job_syllabus_and_resources(db, job)
+        mod_lines = [f"{s['subject']} ({', '.join(s['topics'][:4])})" for s in syl["syllabusSections"]]
+        syllabus_summary = "; ".join(mod_lines)
+
+    hist_block = ""
+    if history:
+        hist_block = "\nRecent chat:\n" + "\n".join(
+            f"- {h.get('role', 'user')}: {str(h.get('text', ''))[:200]}"
+            for h in history[-4:]
+        )
+
+    used_provider = "offline_tutor"
+    reply = ""
+    provider = get_llm_provider()
+    if provider.is_configured():
+        try:
+            lang_rule = (
+                "Respond in natural Hinglish (conversational Hindi written in Roman script mixed with clear English technical terms)."
+                if norm_lang == "Hinglish"
+                else "Respond in clear, beginner-friendly Simple English with crisp bullet points and a concrete example."
+            )
+            res = provider.generate_text(
+                f"Student: {first_name}\nActive Target Exam/Role: {target_title}\n"
+                f"Active Syllabus Context: {syllabus_summary}{hist_block}\n\n"
+                f"Student Question: {message}",
+                system_prompt=(
+                    f"You are {first_name}'s Prep Chatbot Tutor inside JobPulse AI. {lang_rule} "
+                    "Keep answers structured, practical, and exam/interview oriented. Never fabricate official exam dates."
+                ),
+            )
+            if res.text:
+                reply = res.text.strip()
+                used_provider = res.provider
+        except Exception:
+            reply = ""
+
+    if not reply:
+        q = message.lower()
+        if "normaliz" in q or "bcnf" in q:
+            reply = (
+                f"Hey {first_name}! Normalization ko easy steps mein samjho ({target_title}):\n"
+                "1) 1NF: Har cell mein sirf atomic (single) value honi chahiye, no repeating groups.\n"
+                "2) 2NF: 1NF + koi partial dependency nahi (non-key column poori primary key pe depend kare).\n"
+                "3) 3NF: 2NF + koi transitive dependency nahi (A -> B -> C allowed nahi).\n"
+                "4) BCNF: Har determinant X -> Y mein X superkey hona chahiye.\n"
+                "Tip: Exam mein pehle candidate key nikalo, phir check karo har FD ka LHS superkey hai ya nahi!"
+                if norm_lang == "Hinglish"
+                else f"Hey {first_name}! Here is Normalization simplified for {target_title}:\n"
+                "1) 1NF: Every cell holds one atomic value (no comma-separated lists).\n"
+                "2) 2NF: In 1NF + no partial dependency on part of a composite key.\n"
+                "3) 3NF: In 2NF + no transitive dependency (non-key -> non-key).\n"
+                "4) BCNF: For every non-trivial dependency X -> Y, X must be a superkey.\n"
+                "Exam shortcut: Always find candidate keys first, then test each left-hand side."
+            )
+        elif "sql" in q or "query" in q or "join" in q:
+            reply = (
+                f"Hey {first_name}! {target_title} ke liye 5 tricky SQL practice questions:\n"
+                "1) RANK() vs DENSE_RANK() vs ROW_NUMBER() ties mein kaise behave karte hain?\n"
+                "2) WHERE vs HAVING: Aggregated SUM() filter karne ke liye kaunsa use hoga? (Ans: HAVING)\n"
+                "3) LEFT JOIN mein right table ka condition WHERE mein dalne se woh INNER JOIN kyun ban jata hai?\n"
+                "4) Second highest salary bina LIMIT ke kaise nikaloge (subquery / DENSE_RANK)?\n"
+                "5) NOT IN ke saath NULL value aane par 0 rows kyun return hoti hain?"
+                if norm_lang == "Hinglish"
+                else f"Hey {first_name}! Here are 5 tricky SQL questions for {target_title}:\n"
+                "1) How do RANK(), DENSE_RANK(), and ROW_NUMBER() differ on tied salaries?\n"
+                "2) Why must aggregate filters go in HAVING instead of WHERE?\n"
+                "3) Why does filtering the right-side table in WHERE turn a LEFT JOIN into an INNER JOIN?\n"
+                "4) Write a query for the 2nd highest salary per department using a CTE + DENSE_RANK().\n"
+                "5) Why can NOT IN (subquery) return zero rows if the subquery contains a NULL?"
+            )
+        elif "reason" in q or "aptitude" in q or "score" in q:
+            reply = (
+                f"Hey {first_name}! Reasoning mein high score lane ka 3-step formula ({target_title}):\n"
+                "1) Round 1 (Quick Wins): Pehle Coding-Decoding, Series, Analogy, Blood Relations aur Syllogism 10 min mein niptao.\n"
+                "2) Round 2 (Puzzles/Seating): Sirf 2-3 conditions wale puzzles pick karo; 90 sec mein na bane toh skip karo.\n"
+                "3) Daily 15-min sectional timer lagao aur har galat question ka pattern notebook mein note karo."
+                if norm_lang == "Hinglish"
+                else f"Hey {first_name}! 3-step strategy to score high in Reasoning ({target_title}):\n"
+                "1) Pass 1 (Quick Wins): Clear Syllogism, Coding-Decoding, Series, and Directions first for 100% accuracy.\n"
+                "2) Pass 2 (Puzzles): Pick compact seating/puzzle sets and skip if stuck past 90 seconds.\n"
+                "3) Review traps daily: Track 'Only a few' / 'Either-Or' rules and timed mock mistakes."
+            )
+        else:
+            reply = (
+                f"Hey {first_name}! Main aapke active target '{target_title}' ke syllabus ({syllabus_summary[:180]}...) ke base pe help kar raha hoon.\n"
+                f"Aapka sawaal: \"{message}\"\n"
+                "1) Pehle core definition/rule note karo.\n"
+                "2) Is topic ke 5 PYQs solve karke common trap check karo.\n"
+                "3) Koi specific SQL, Python, DBMS ya Reasoning question paste karo — main step-by-step solve karke dikhaunga!"
+                if norm_lang == "Hinglish"
+                else f"Hey {first_name}! Answering in context of '{target_title}' ({syllabus_summary[:180]}...):\n"
+                f"For \"{message}\":\n"
+                "1) Lock down the core rule or formula first.\n"
+                "2) Practice 5 previous-year or edge-case examples from your active syllabus.\n"
+                "3) Paste any specific SQL query, Python snippet, or exam question and I will break it down step by step!"
+            )
+
+    return {
+        "jobId": job.id if job else None,
+        "targetTitle": target_title,
+        "language": norm_lang,
+        "provider": used_provider,
+        "reply": reply,
+        "syllabusContextUsed": syllabus_summary,
+    }
